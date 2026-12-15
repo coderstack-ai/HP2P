@@ -1,0 +1,5 @@
+.vscode
+thirdparty/boost
+thirdparty/protobuf
+/build/
+/install/
