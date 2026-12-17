@@ -2,5 +2,3 @@
 .vscode
 build
 install
-thirdparty/boost
-thirdparty/protobuf
