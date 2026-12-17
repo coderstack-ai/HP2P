@@ -10,6 +10,10 @@
 #include <string>
 #include <thread>
 
+#if !defined(_WIN32)
+#include <csignal>
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -33,7 +37,6 @@ void enable_utf8_console() {
   std::setlocale(LC_ALL, ".UTF8");
 }
 #else
-#include <csignal>
 void on_signal(int) { g_stop.store(true); }
 #endif
 
