@@ -1,5 +1,5 @@
-.vscode
 .cache
+.vscode
 build
 install
 thirdparty/boost
