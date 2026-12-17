@@ -1,11 +1,10 @@
-add_library(server-core SHARED
+add_library(server-core STATIC
   server-core-export.cc
   src/server.cc
   src/client_registry.cc
   src/ws_listener.cc
   src/ws_session.cc)
 
-target_compile_definitions(server-core PRIVATE SERVER_CORE_BUILD)
 if(WIN32)
   target_compile_definitions(server-core PRIVATE
     _WIN32_WINNT=0x0A00
@@ -25,13 +24,4 @@ target_link_libraries(server-core
     Threads::Threads)
 
 set_target_properties(server-core PROPERTIES
-  OUTPUT_NAME server-core
-  CXX_VISIBILITY_PRESET hidden
-  VISIBILITY_INLINES_HIDDEN ON
-  WINDOWS_EXPORT_ALL_SYMBOLS OFF)
-
-if(HYBRID_OS STREQUAL "windows")
-  message(STATUS "server-core 输出: DLL")
-else()
-  message(STATUS "server-core 输出: SO")
-endif()
+  OUTPUT_NAME server-core)

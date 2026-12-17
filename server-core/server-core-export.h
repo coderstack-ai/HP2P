@@ -3,15 +3,7 @@
 
 #include <stdint.h>
 
-#if defined(_WIN32)
-#  if defined(SERVER_CORE_BUILD)
-#    define SERVER_CORE_API __declspec(dllexport)
-#  else
-#    define SERVER_CORE_API __declspec(dllimport)
-#  endif
-#else
-#  define SERVER_CORE_API __attribute__((visibility("default")))
-#endif
+#define SERVER_CORE_API
 
 #ifdef __cplusplus
 extern "C" {

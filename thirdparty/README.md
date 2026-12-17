@@ -31,6 +31,8 @@ cmake --install build --config Release
 ```
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DCMAKE_INSTALL_PREFIX=./prefix \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF
@@ -73,6 +75,7 @@ cmake --install build --config Release
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DCMAKE_INSTALL_PREFIX=./prefix \
   -DBUILD_SHARED_LIBS=OFF \
   -Dprotobuf_BUILD_SHARED_LIBS=OFF \

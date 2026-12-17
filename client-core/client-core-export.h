@@ -3,15 +3,7 @@
 
 #include <stdint.h>
 
-#if defined(_WIN32)
-#  if defined(CLIENT_CORE_BUILD)
-#    define CLIENT_CORE_API __declspec(dllexport)
-#  else
-#    define CLIENT_CORE_API __declspec(dllimport)
-#  endif
-#else
-#  define CLIENT_CORE_API __attribute__((visibility("default")))
-#endif
+#define CLIENT_CORE_API
 
 #ifdef __cplusplus
 extern "C" {
