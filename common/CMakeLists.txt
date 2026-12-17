@@ -10,6 +10,8 @@ set_target_properties(hybrid_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(hybrid_proto STATIC)
 
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 protobuf_generate(
   TARGET hybrid_proto
   LANGUAGE cpp
