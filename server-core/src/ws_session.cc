@@ -1,7 +1,8 @@
 #include "ws_session.h"
 
 #include "codec.h"
-#include "log.h"
+#include "logger.h"
+#include "server.h"
 
 #include <boost/asio/dispatch.hpp>
 
@@ -9,11 +10,11 @@
 #include <limits>
 #include <utility>
 
-namespace hybrid::server {
 namespace {
 
 constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
 constexpr std::size_t kMaxIdBytes = 128;
+constexpr auto kLoginTimeout = std::chrono::seconds(5);
 
 std::int64_t now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -23,7 +24,7 @@ std::int64_t now_ms() {
 
 }  // namespace
 
-WsSession::WsSession(tcp::socket&& socket,
+WSSession::WSSession(tcp::socket&& socket,
                      std::shared_ptr<ClientRegistry> registry,
                      int heartbeat_timeout_ms,
                      std::string remote_endpoint)
@@ -33,17 +34,17 @@ WsSession::WsSession(tcp::socket&& socket,
       remote_endpoint_(std::move(remote_endpoint)),
       heartbeat_timeout_ms_(heartbeat_timeout_ms) {}
 
-void WsSession::run() {
-  net::dispatch(ws_.get_executor(), beast::bind_front_handler(&WsSession::on_run, shared_from_this()));
+void WSSession::run() {
+  net::dispatch(ws_.get_executor(), beast::bind_front_handler(&WSSession::on_run, shared_from_this()));
 }
 
-void WsSession::request_close(std::string reason) {
+void WSSession::request_close(std::string reason) {
   net::post(ws_.get_executor(), [self = shared_from_this(), reason = std::move(reason)] {
     self->begin_close(reason);
   });
 }
 
-void WsSession::on_run() {
+void WSSession::on_run() {
   ws_.read_message_max(kMaxMessageBytes);
 
   websocket::stream_base::timeout timeout;
@@ -55,29 +56,30 @@ void WsSession::on_run() {
     response.set(http::field::server, "hybrid-p2p");
   }));
 
-  ws_.async_accept(beast::bind_front_handler(&WsSession::on_accept, shared_from_this()));
+  ws_.async_accept(beast::bind_front_handler(&WSSession::on_accept, shared_from_this()));
 }
 
-void WsSession::on_accept(beast::error_code ec) {
+void WSSession::on_accept(beast::error_code ec) {
   if (ec) {
-    log_msg(std::string("websocket accept: ") + ec.message());
+    LOG_INFO("websocket accept: {}", ec.message());
     return;
   }
-  arm_timer();
+  timer_.expires_after(kLoginTimeout);
+  timer_.async_wait(beast::bind_front_handler(&WSSession::on_timer, shared_from_this()));
   do_read();
 }
 
-void WsSession::do_read() {
-  ws_.async_read(buffer_, beast::bind_front_handler(&WsSession::on_read, shared_from_this()));
+void WSSession::do_read() {
+  ws_.async_read(buffer_, beast::bind_front_handler(&WSSession::on_read, shared_from_this()));
 }
 
-void WsSession::on_read(beast::error_code ec, std::size_t) {
+void WSSession::on_read(beast::error_code ec, std::size_t) {
   if (closing_) {
     return;
   }
   if (ec) {
     if (ec != websocket::error::closed && ec != net::error::operation_aborted) {
-      log_msg(remote_endpoint_ + " read: " + ec.message());
+      LOG_INFO("{} read: {}", remote_endpoint_, ec.message());
     }
     begin_close("connection closed");
     return;
@@ -91,12 +93,14 @@ void WsSession::on_read(beast::error_code ec, std::size_t) {
   handle_message(static_cast<const char*>(data.data()), data.size());
   buffer_.consume(buffer_.size());
   if (!closing_) {
-    arm_timer();
+    if (identified_) {
+      arm_timer();
+    }
     do_read();
   }
 }
 
-void WsSession::handle_message(const char* data, std::size_t size) {
+void WSSession::handle_message(const char* data, std::size_t size) {
   if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     begin_close("message too large");
     return;
@@ -109,29 +113,29 @@ void WsSession::handle_message(const char* data, std::size_t size) {
   }
 
   switch (envelope.type()) {
-    case hybrid::p2p::MESSAGE_TYPE_HELLO: {
+    case hybrid::p2p::MESSAGE_TYPE_LOGIN: {
       if (identified_) {
-        begin_close("duplicate hello");
+        begin_close("duplicate login");
         return;
       }
-      hybrid::p2p::Hello hello;
-      if (!hello.ParseFromString(envelope.payload())) {
-        begin_close("invalid hello");
+      hybrid::p2p::Login login;
+      if (!login.ParseFromString(envelope.payload())) {
+        begin_close("invalid login");
         return;
       }
-      if (hello.client_id().empty() || hello.client_id().size() > kMaxIdBytes ||
-          hello.display_name().size() > kMaxIdBytes) {
-        hybrid::p2p::HelloAck ack;
+      if (login.client_id().empty() || login.client_id().size() > kMaxIdBytes ||
+          login.display_name().size() > kMaxIdBytes) {
+        hybrid::p2p::LoginAck ack;
         ack.set_accepted(false);
         ack.set_message("invalid client id");
-        enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_HELLO_ACK, ack));
+        enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK, ack));
         begin_close("invalid client id");
         return;
       }
 
       ClientInfo info;
-      info.client_id = hello.client_id();
-      info.display_name = hello.display_name();
+      info.client_id = login.client_id();
+      info.display_name = login.display_name();
       info.remote_endpoint = remote_endpoint_;
       info.connected_at_ms = now_ms();
       info.last_seen_ms = info.connected_at_ms;
@@ -151,16 +155,16 @@ void WsSession::handle_message(const char* data, std::size_t size) {
       display_name_ = info.display_name;
       identified_ = true;
 
-      hybrid::p2p::HelloAck ack;
+      hybrid::p2p::LoginAck ack;
       ack.set_accepted(true);
       ack.set_client_id(client_id_);
       ack.set_message("online");
-      enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_HELLO_ACK, ack));
+      enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK, ack));
       return;
     }
     case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT: {
       if (!identified_) {
-        begin_close("hello required");
+        begin_close("login required");
         return;
       }
       hybrid::p2p::Heartbeat heartbeat;
@@ -174,13 +178,12 @@ void WsSession::handle_message(const char* data, std::size_t size) {
       enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK, ack));
       return;
     }
-    case hybrid::p2p::MESSAGE_TYPE_GOODBYE: {
-      hybrid::p2p::Goodbye goodbye;
-      if (!goodbye.ParseFromString(envelope.payload())) {
-        begin_close("invalid goodbye");
+    case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
+      if (!identified_) {
+        begin_close("login required");
         return;
       }
-      begin_close(goodbye.reason().empty() ? "client goodbye" : goodbye.reason());
+      Server::GetInstance().deliver_business(client_id_, envelope.payload());
       return;
     }
     default:
@@ -189,24 +192,24 @@ void WsSession::handle_message(const char* data, std::size_t size) {
   }
 }
 
-void WsSession::enqueue(std::string message) {
+void WSSession::enqueue(std::string message) {
   queue_.push_back(std::move(message));
   if (!writing_) {
     start_write();
   }
 }
 
-void WsSession::start_write() {
+void WSSession::start_write() {
   writing_ = true;
   ws_.binary(true);
   ws_.async_write(net::buffer(queue_.front()),
-                  beast::bind_front_handler(&WsSession::on_write, shared_from_this()));
+                  beast::bind_front_handler(&WSSession::on_write, shared_from_this()));
 }
 
-void WsSession::on_write(beast::error_code ec, std::size_t) {
+void WSSession::on_write(beast::error_code ec, std::size_t) {
   if (ec) {
     if (ec != net::error::operation_aborted) {
-      log_msg(remote_endpoint_ + " write: " + ec.message());
+      LOG_INFO("{} write: {}", remote_endpoint_, ec.message());
     }
     unregister();
     closing_ = true;
@@ -221,54 +224,60 @@ void WsSession::on_write(beast::error_code ec, std::size_t) {
   writing_ = false;
   if (close_after_drain_ && ws_.is_open()) {
     ws_.async_close(websocket::close_code::normal,
-                    beast::bind_front_handler(&WsSession::on_close, shared_from_this()));
+                    beast::bind_front_handler(&WSSession::on_close, shared_from_this()));
   }
 }
 
-void WsSession::begin_close(const std::string& reason) {
+void WSSession::begin_close(const std::string& reason) {
   if (closing_) {
     return;
   }
   closing_ = true;
   timer_.cancel();
   unregister();
+  if (!reason.empty()) {
+    LOG_INFO("{} close: {}", remote_endpoint_, reason);
+  }
   if (!ws_.is_open()) {
     return;
   }
-
-  hybrid::p2p::Goodbye goodbye;
-  goodbye.set_reason(reason);
-  enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_GOODBYE, goodbye));
-  close_after_drain_ = true;
+  if (writing_) {
+    close_after_drain_ = true;
+    return;
+  }
+  ws_.async_close(websocket::close_code::normal,
+                  beast::bind_front_handler(&WSSession::on_close, shared_from_this()));
 }
 
-void WsSession::on_close(beast::error_code ec) {
+void WSSession::on_close(beast::error_code ec) {
   if (ec && ec != net::error::operation_aborted) {
-    log_msg(remote_endpoint_ + " close: " + ec.message());
+    LOG_INFO("{} close: {}", remote_endpoint_, ec.message());
   }
 }
 
-void WsSession::arm_timer() {
+void WSSession::arm_timer() {
   if (heartbeat_timeout_ms_ <= 0 || closing_) {
     return;
   }
   timer_.expires_after(std::chrono::milliseconds(heartbeat_timeout_ms_));
-  timer_.async_wait(beast::bind_front_handler(&WsSession::on_timer, shared_from_this()));
+  timer_.async_wait(beast::bind_front_handler(&WSSession::on_timer, shared_from_this()));
 }
 
-void WsSession::on_timer(beast::error_code ec) {
+void WSSession::on_timer(beast::error_code ec) {
   if (ec || closing_) {
+    return;
+  }
+  if (!identified_) {
+    begin_close("login timeout");
     return;
   }
   begin_close("heartbeat timeout");
 }
 
-void WsSession::unregister() {
+void WSSession::unregister() {
   if (token_ == 0) {
     return;
   }
   registry_->remove(client_id_, token_);
   token_ = 0;
 }
-
-}  // namespace hybrid::server

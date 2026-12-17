@@ -1,31 +1,26 @@
 #include "ws_listener.h"
 
-#include "log.h"
+#include "logger.h"
 
 #include <boost/asio/strand.hpp>
 
 #include <system_error>
 #include <utility>
 
-namespace hybrid::server {
-
 namespace {
 
-void throw_on_error(beast::error_code ec, const char* what) {
+void throw_on_error(beast::error_code ec, const char *what) {
   if (ec) {
     throw std::system_error(ec, what);
   }
 }
 
-}  // namespace
+} // namespace
 
-Listener::Listener(net::io_context& ioc,
-                   tcp::endpoint endpoint,
-                   std::shared_ptr<ClientRegistry> registry,
-                   int heartbeat_timeout_ms)
-    : ioc_(ioc),
-      acceptor_(ioc),
-      registry_(std::move(registry)),
+WSListener::WSListener(net::io_context &ioc, tcp::endpoint endpoint,
+                       std::shared_ptr<ClientRegistry> registry,
+                       int heartbeat_timeout_ms)
+    : ioc_(ioc), acceptor_(ioc), registry_(std::move(registry)),
       heartbeat_timeout_ms_(heartbeat_timeout_ms) {
   beast::error_code ec;
   acceptor_.open(endpoint.protocol(), ec);
@@ -38,28 +33,24 @@ Listener::Listener(net::io_context& ioc,
   throw_on_error(ec, "listen");
 }
 
-void Listener::run() { do_accept(); }
+void WSListener::run() { do_accept(); }
 
-void Listener::close() {
+void WSListener::close() {
   beast::error_code ec;
   acceptor_.cancel(ec);
   acceptor_.close(ec);
 }
 
-std::string Listener::local_endpoint() const {
-  const auto endpoint = acceptor_.local_endpoint();
-  return endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
+void WSListener::do_accept() {
+  acceptor_.async_accept(
+      net::make_strand(ioc_),
+      beast::bind_front_handler(&WSListener::on_accept, shared_from_this()));
 }
 
-void Listener::do_accept() {
-  acceptor_.async_accept(net::make_strand(ioc_),
-                         beast::bind_front_handler(&Listener::on_accept, shared_from_this()));
-}
-
-void Listener::on_accept(beast::error_code ec, tcp::socket socket) {
+void WSListener::on_accept(beast::error_code ec, tcp::socket socket) {
   if (ec) {
     if (ec != net::error::operation_aborted) {
-      log_msg(std::string("accept: ") + ec.message());
+      LOG_INFO("accept: {}", ec.message());
     }
     return;
   }
@@ -68,11 +59,12 @@ void Listener::on_accept(beast::error_code ec, tcp::socket socket) {
   beast::error_code endpoint_error;
   const auto endpoint = socket.remote_endpoint(endpoint_error);
   if (!endpoint_error) {
-    remote = endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
+    remote =
+        endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
   }
 
-  std::make_shared<WsSession>(std::move(socket), registry_, heartbeat_timeout_ms_, std::move(remote))->run();
+  std::make_shared<WSSession>(std::move(socket), registry_,
+                              heartbeat_timeout_ms_, std::move(remote))
+      ->run();
   do_accept();
 }
-
-}  // namespace hybrid::server

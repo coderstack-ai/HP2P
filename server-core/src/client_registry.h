@@ -1,20 +1,27 @@
 #ifndef HYBRID_SERVER_CORE_CLIENT_REGISTRY_H_
 #define HYBRID_SERVER_CORE_CLIENT_REGISTRY_H_
 
-#include "server-core.h"
-
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
-namespace hybrid::server {
+struct ClientInfo {
+  std::string client_id;
+  std::string display_name;
+  std::string remote_endpoint;
+  std::int64_t connected_at_ms = 0;
+  std::int64_t last_seen_ms = 0;
+};
+
+using ClientCallback = std::function<void(const ClientInfo&)>;
 
 class ClientRegistry {
  public:
-  void set_on_online(Server::ClientCallback callback);
-  void set_on_offline(Server::ClientCallback callback);
+  void set_on_online(ClientCallback callback);
+  void set_on_offline(ClientCallback callback);
 
   // 同名客户端会顶掉旧连接。失败时返回 0。
   std::uint64_t add(ClientInfo info, std::function<void(std::string)> request_close);
@@ -23,7 +30,6 @@ class ClientRegistry {
   void close_all();
 
   std::vector<ClientInfo> list() const;
-  bool contains(const std::string& client_id) const;
 
  private:
   struct Record {
@@ -35,10 +41,8 @@ class ClientRegistry {
   mutable std::mutex mutex_;
   std::unordered_map<std::string, Record> clients_;
   std::uint64_t next_token_ = 1;
-  Server::ClientCallback on_online_;
-  Server::ClientCallback on_offline_;
+  ClientCallback on_online_;
+  ClientCallback on_offline_;
 };
-
-}  // namespace hybrid::server
 
 #endif

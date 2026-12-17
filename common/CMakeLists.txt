@@ -1,3 +1,13 @@
+add_library(hybrid_common STATIC
+  logger.cc
+  utils.cc)
+
+target_include_directories(hybrid_common PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}/include")
+target_link_libraries(hybrid_common PUBLIC Threads::Threads)
+set_target_properties(hybrid_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(hybrid_proto STATIC)
 
 protobuf_generate(

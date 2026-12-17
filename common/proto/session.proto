@@ -2,7 +2,8 @@ syntax = "proto3";
 
 package hybrid.p2p;
 
-// 一条 WebSocket 二进制帧里的外层消息。
+// 一条 WebSocket 二进制帧。server-core 只识别三类：
+// 登陆、心跳在本层解码；业务 payload 原样交给业务层。
 message Envelope {
   MessageType type = 1;
   bytes payload = 2;
@@ -10,19 +11,20 @@ message Envelope {
 
 enum MessageType {
   MESSAGE_TYPE_UNSPECIFIED = 0;
-  MESSAGE_TYPE_HELLO = 1;
-  MESSAGE_TYPE_HELLO_ACK = 2;
+  MESSAGE_TYPE_LOGIN = 1;
+  MESSAGE_TYPE_LOGIN_ACK = 2;
   MESSAGE_TYPE_HEARTBEAT = 3;
   MESSAGE_TYPE_HEARTBEAT_ACK = 4;
-  MESSAGE_TYPE_GOODBYE = 5;
+  // payload 不在 server-core 解码。
+  MESSAGE_TYPE_BUSINESS = 5;
 }
 
-message Hello {
+message Login {
   string client_id = 1;
   string display_name = 2;
 }
 
-message HelloAck {
+message LoginAck {
   bool accepted = 1;
   string client_id = 2;
   string message = 3;
@@ -34,8 +36,4 @@ message Heartbeat {
 
 message HeartbeatAck {
   int64 server_time_ms = 1;
-}
-
-message Goodbye {
-  string reason = 1;
 }

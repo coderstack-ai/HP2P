@@ -2,6 +2,12 @@ cmake_minimum_required(VERSION 3.20)
 
 project(HybridP2P LANGUAGES CXX)
 
+# 预编译的 protobuf、abseil、Boost 只有 Release（/MD）。
+# 单配置生成器停在 Debug 时会用 /MDd 去链接，触发 LNK2038。
+if(NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -68,7 +74,8 @@ set(HYBRID_OUTPUT_DIR "${CMAKE_BINARY_DIR}/${HYBRID_PLATFORM}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${HYBRID_OUTPUT_DIR}/lib")
 
 if(MSVC)
-  add_compile_options(/utf-8)
+  # /bigobj：Boost.Beast 等重模板翻译单元会超过 COFF 的 65535 节上限（C1128）。
+  add_compile_options(/utf-8 /bigobj)
 endif()
 
 set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix")
@@ -89,3 +96,5 @@ find_package(Threads REQUIRED)
 add_subdirectory(common)
 add_subdirectory(server-core)
 add_subdirectory(server-app-chat)
+add_subdirectory(client-core)
+add_subdirectory(client-app-chat)

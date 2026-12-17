@@ -3,14 +3,12 @@
 #include <utility>
 #include <vector>
 
-namespace hybrid::server {
-
-void ClientRegistry::set_on_online(Server::ClientCallback callback) {
+void ClientRegistry::set_on_online(ClientCallback callback) {
   std::lock_guard<std::mutex> lock(mutex_);
   on_online_ = std::move(callback);
 }
 
-void ClientRegistry::set_on_offline(Server::ClientCallback callback) {
+void ClientRegistry::set_on_offline(ClientCallback callback) {
   std::lock_guard<std::mutex> lock(mutex_);
   on_offline_ = std::move(callback);
 }
@@ -23,8 +21,8 @@ std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::strin
   ClientInfo replaced_info;
   std::function<void(std::string)> replaced_close;
   bool replaced = false;
-  Server::ClientCallback online_callback;
-  Server::ClientCallback offline_callback;
+  ClientCallback online_callback;
+  ClientCallback offline_callback;
   std::uint64_t token = 0;
 
   {
@@ -74,7 +72,7 @@ void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, st
 
 void ClientRegistry::remove(const std::string& client_id, std::uint64_t token) {
   ClientInfo info;
-  Server::ClientCallback offline_callback;
+  ClientCallback offline_callback;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = clients_.find(client_id);
@@ -115,10 +113,3 @@ std::vector<ClientInfo> ClientRegistry::list() const {
   }
   return result;
 }
-
-bool ClientRegistry::contains(const std::string& client_id) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return clients_.find(client_id) != clients_.end();
-}
-
-}  // namespace hybrid::server

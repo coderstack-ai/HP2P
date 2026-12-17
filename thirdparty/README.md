@@ -29,6 +29,8 @@ cmake --install build --config Release
 ```
 git clone https://github.com/protocolbuffers/protobuf.git --branch v37.0 --depth 1
 
+cd protobuf
+
 # windows 编译
 cmake -S . -B build `
     -G "Visual Studio 17 2022" `
@@ -45,4 +47,8 @@ cmake -S . -B build `
 
 cmake --build build --config Release --parallel
 cmake --install build --config Release
+
+# Linux编译
+
+
 ```

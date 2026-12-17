@@ -1,0 +1,346 @@
+#include "client.h"
+
+#include "codec.h"
+#include "logger.h"
+
+#include <chrono>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+
+constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
+constexpr std::size_t kMaxIdBytes = 128;
+constexpr auto kConnectTimeout = std::chrono::seconds(35);
+constexpr auto kHeartbeatInterval = std::chrono::seconds(10);
+
+std::int64_t now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+}  // namespace
+
+Client& Client::GetInstance() {
+  static Client instance;
+  return instance;
+}
+
+Client::Client() : resolver_(ioc_), ws_(ioc_), timer_(ioc_) {}
+
+Client::~Client() { stop_worker(); }
+
+void Client::stop_worker() {
+  ioc_.stop();
+  beast::error_code ec;
+  auto& socket = beast::get_lowest_layer(ws_).socket();
+  if (socket.is_open()) {
+    socket.close(ec);
+  }
+  if (worker_.joinable()) {
+    worker_.join();
+  }
+}
+
+void Client::set_business_handler(std::function<void(const std::string& payload)> handler) {
+  std::lock_guard<std::mutex> lock(business_mu_);
+  business_handler_ = std::move(handler);
+}
+
+void Client::deliver_business(const std::string& payload) {
+  std::function<void(const std::string&)> handler;
+  {
+    std::lock_guard<std::mutex> lock(business_mu_);
+    handler = business_handler_;
+  }
+  if (handler) {
+    handler(payload);
+  }
+}
+
+void Client::send_business(std::string payload) {
+  if (!running_.load()) {
+    throw std::runtime_error("not connected");
+  }
+  if (payload.size() > kMaxMessageBytes) {
+    throw std::runtime_error("message too large");
+  }
+  net::post(ioc_, [this, payload = std::move(payload)] {
+    if (closing_ || !logged_in_) {
+      return;
+    }
+    const auto bytes = encode_payload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
+    if (bytes.empty()) {
+      LOG_INFO("{} write: encode business failed", remote_);
+      return;
+    }
+    enqueue(bytes);
+  });
+}
+
+void Client::complete_login(bool ok, std::string error) {
+  std::lock_guard<std::mutex> lock(login_mu_);
+  if (login_finished_) {
+    return;
+  }
+  login_ok_ = ok;
+  login_error_ = std::move(error);
+  login_finished_ = true;
+  if (ok) {
+    running_.store(true);
+  }
+  login_cv_.notify_one();
+}
+
+void Client::fail(const std::string& reason) {
+  if (!closing_) {
+    closing_ = true;
+    timer_.cancel();
+    running_.store(false);
+    if (!reason.empty()) {
+      LOG_INFO("{} close: {}", remote_.empty() ? host_ : remote_, reason);
+    }
+    beast::error_code ec;
+    auto& socket = beast::get_lowest_layer(ws_).socket();
+    if (socket.is_open()) {
+      socket.close(ec);
+    }
+  }
+  complete_login(false, reason.empty() ? "connection closed" : reason);
+}
+
+void Client::start(const std::string& host, std::uint16_t port, const std::string& client_id,
+                   const std::string& display_name) {
+  if (running_.load()) {
+    return;
+  }
+  if (host.empty() || client_id.empty() || client_id.size() > kMaxIdBytes ||
+      display_name.size() > kMaxIdBytes) {
+    throw std::runtime_error("invalid client id");
+  }
+
+  host_ = host;
+  port_ = port;
+  client_id_ = client_id;
+  display_name_ = display_name;
+  remote_.clear();
+  closing_ = false;
+  logged_in_ = false;
+  writing_ = false;
+  queue_.clear();
+  buffer_.consume(buffer_.size());
+  {
+    std::lock_guard<std::mutex> lock(login_mu_);
+    login_finished_ = false;
+    login_ok_ = false;
+    login_error_.clear();
+  }
+
+  ioc_.restart();
+  do_resolve();
+  worker_ = std::thread([this] { ioc_.run(); });
+
+  bool ok = false;
+  std::string error = "login timeout";
+  {
+    std::unique_lock<std::mutex> lock(login_mu_);
+    login_cv_.wait_for(lock, kConnectTimeout, [this] { return login_finished_; });
+    ok = login_finished_ && login_ok_;
+    if (!login_error_.empty()) {
+      error = login_error_;
+    }
+  }
+  if (!ok || !running_.load()) {
+    stop_worker();
+    throw std::runtime_error(error);
+  }
+}
+
+void Client::do_resolve() {
+  resolver_.async_resolve(host_, std::to_string(port_),
+                          beast::bind_front_handler(&Client::on_resolve, this));
+}
+
+void Client::on_resolve(beast::error_code ec, tcp::resolver::results_type results) {
+  if (ec) {
+    fail(ec.message());
+    return;
+  }
+  beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
+  beast::get_lowest_layer(ws_).async_connect(results,
+                                             beast::bind_front_handler(&Client::on_connect, this));
+}
+
+void Client::on_connect(beast::error_code ec, tcp::resolver::results_type::endpoint_type endpoint) {
+  if (ec) {
+    fail(ec.message());
+    return;
+  }
+  remote_ = endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
+  beast::get_lowest_layer(ws_).expires_never();
+
+  websocket::stream_base::timeout timeout;
+  timeout.handshake_timeout = std::chrono::seconds(30);
+  timeout.idle_timeout = websocket::stream_base::none();
+  timeout.keep_alive_pings = false;
+  ws_.set_option(timeout);
+  ws_.read_message_max(kMaxMessageBytes);
+
+  ws_.async_handshake(host_, "/", beast::bind_front_handler(&Client::on_handshake, this));
+}
+
+void Client::on_handshake(beast::error_code ec) {
+  if (ec) {
+    fail(ec.message());
+    return;
+  }
+
+  hybrid::p2p::Login login;
+  login.set_client_id(client_id_);
+  login.set_display_name(display_name_);
+  const auto bytes = encode_message(hybrid::p2p::MESSAGE_TYPE_LOGIN, login);
+  if (bytes.empty()) {
+    fail("encode login failed");
+    return;
+  }
+  enqueue(bytes);
+  do_read();
+}
+
+void Client::do_read() {
+  ws_.async_read(buffer_, beast::bind_front_handler(&Client::on_read, this));
+}
+
+void Client::on_read(beast::error_code ec, std::size_t) {
+  if (closing_) {
+    return;
+  }
+  if (ec) {
+    if (ec != websocket::error::closed && ec != net::error::operation_aborted) {
+      LOG_INFO("{} read: {}", remote_, ec.message());
+    }
+    fail("connection closed");
+    return;
+  }
+  if (ws_.got_text()) {
+    fail("binary frames only");
+    return;
+  }
+
+  const auto data = buffer_.data();
+  handle_message(static_cast<const char*>(data.data()), data.size());
+  buffer_.consume(buffer_.size());
+  if (!closing_) {
+    do_read();
+  }
+}
+
+void Client::handle_message(const char* data, std::size_t size) {
+  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    fail("message too large");
+    return;
+  }
+
+  hybrid::p2p::Envelope envelope;
+  if (!envelope.ParseFromArray(data, static_cast<int>(size))) {
+    fail("invalid protobuf");
+    return;
+  }
+
+  switch (envelope.type()) {
+    case hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK: {
+      if (logged_in_) {
+        fail("duplicate login ack");
+        return;
+      }
+      hybrid::p2p::LoginAck ack;
+      if (!ack.ParseFromString(envelope.payload()) || !ack.accepted()) {
+        fail(ack.message().empty() ? "login rejected" : ack.message());
+        return;
+      }
+      logged_in_ = true;
+      LOG_INFO("{} login: {}", remote_, client_id_);
+      arm_heartbeat();
+      complete_login(true, {});
+      return;
+    }
+    case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK: {
+      if (!logged_in_) {
+        fail("login required");
+        return;
+      }
+      hybrid::p2p::HeartbeatAck ack;
+      if (!ack.ParseFromString(envelope.payload())) {
+        fail("invalid heartbeat ack");
+        return;
+      }
+      return;
+    }
+    case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
+      if (!logged_in_) {
+        fail("login required");
+        return;
+      }
+      deliver_business(envelope.payload());
+      return;
+    }
+    default:
+      fail("unsupported message");
+      return;
+  }
+}
+
+void Client::enqueue(std::string message) {
+  queue_.push_back(std::move(message));
+  if (!writing_) {
+    start_write();
+  }
+}
+
+void Client::start_write() {
+  writing_ = true;
+  ws_.binary(true);
+  ws_.async_write(net::buffer(queue_.front()), beast::bind_front_handler(&Client::on_write, this));
+}
+
+void Client::on_write(beast::error_code ec, std::size_t) {
+  if (ec) {
+    if (ec != net::error::operation_aborted) {
+      LOG_INFO("{} write: {}", remote_, ec.message());
+      fail("write failed");
+    }
+    return;
+  }
+
+  queue_.pop_front();
+  if (!queue_.empty()) {
+    start_write();
+    return;
+  }
+  writing_ = false;
+}
+
+void Client::arm_heartbeat() {
+  if (closing_) {
+    return;
+  }
+  timer_.expires_after(kHeartbeatInterval);
+  timer_.async_wait(beast::bind_front_handler(&Client::on_heartbeat, this));
+}
+
+void Client::on_heartbeat(beast::error_code ec) {
+  if (ec || closing_ || !logged_in_) {
+    return;
+  }
+  hybrid::p2p::Heartbeat heartbeat;
+  heartbeat.set_client_time_ms(now_ms());
+  const auto bytes = encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
+  if (bytes.empty()) {
+    fail("encode heartbeat failed");
+    return;
+  }
+  enqueue(bytes);
+  arm_heartbeat();
+}

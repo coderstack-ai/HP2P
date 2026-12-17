@@ -5,8 +5,6 @@
 
 #include <string>
 
-namespace hybrid::server {
-
 template <typename Message>
 std::string encode_message(hybrid::p2p::MessageType type, const Message& message) {
   hybrid::p2p::Envelope envelope;
@@ -20,7 +18,5 @@ std::string encode_message(hybrid::p2p::MessageType type, const Message& message
   }
   return bytes;
 }
-
-}  // namespace hybrid::server
 
 #endif

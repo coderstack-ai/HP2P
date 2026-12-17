@@ -12,17 +12,15 @@
 #include <memory>
 #include <string>
 
-namespace hybrid::server {
-
 namespace beast = boost::beast;
 namespace http = beast::http;
 namespace websocket = beast::websocket;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 
-class WsSession : public std::enable_shared_from_this<WsSession> {
+class WSSession : public std::enable_shared_from_this<WSSession> {
  public:
-  WsSession(tcp::socket&& socket,
+  WSSession(tcp::socket&& socket,
             std::shared_ptr<ClientRegistry> registry,
             int heartbeat_timeout_ms,
             std::string remote_endpoint);
@@ -60,7 +58,5 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
   bool close_after_drain_ = false;
   bool identified_ = false;
 };
-
-}  // namespace hybrid::server
 
 #endif
