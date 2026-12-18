@@ -1,5 +1,6 @@
 #include "UDPClient.h"
 
+#include "WSSClient.h"
 #include "logger.h"
 #include "udp/udp.pb.h"
 
@@ -226,6 +227,8 @@ void UDPClient::on_receive(const boost::system::error_code& ec, std::size_t byte
       ack.ParseFromString(datagram.payload()) && !ack.public_ip().empty() && ack.public_port() > 0 &&
       ack.public_port() <= 65535) {
     LOG_INFO("{} mapped {}:{}", remote_, ack.public_ip(), ack.public_port());
+    WSSClient::GetInstance().set_public_address(ack.public_ip(),
+                                                static_cast<unsigned short>(ack.public_port()));
   }
   do_receive();
 }

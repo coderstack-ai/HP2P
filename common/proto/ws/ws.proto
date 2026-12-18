@@ -36,6 +36,9 @@ message LoginAck {
 
 message Heartbeat {
   int64 client_time_ms = 1;
+  // 客户端 UDP 公网地址。尚未收到打洞应答时为空。
+  string public_ip = 2;
+  uint32 public_port = 3;
 }
 
 message HeartbeatAck {

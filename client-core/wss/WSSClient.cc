@@ -53,6 +53,12 @@ void WSSClient::stop_worker() {
   }
 }
 
+void WSSClient::set_public_address(const std::string& ip, unsigned short port) {
+  std::lock_guard<std::mutex> lock(public_mu_);
+  public_ip_ = ip;
+  public_port_ = port;
+}
+
 void WSSClient::set_business_handler(
     std::function<void(const std::string &payload)> handler) {
   std::lock_guard<std::mutex> lock(business_mu_);
@@ -379,15 +385,24 @@ void WSSClient::on_heartbeat(beast::error_code ec) {
   if (ec || closing_ || !logged_in_) {
     return;
   }
+  std::string public_ip;
+  unsigned short public_port = 0;
+  {
+    std::lock_guard<std::mutex> lock(public_mu_);
+    public_ip = public_ip_;
+    public_port = public_port_;
+  }
   hybrid::p2p::Heartbeat heartbeat;
   heartbeat.set_client_time_ms(now_ms());
+  heartbeat.set_public_ip(public_ip);
+  heartbeat.set_public_port(public_port);
   const auto bytes =
       encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
   if (bytes.empty()) {
     fail("encode heartbeat failed");
     return;
   }
-  LOG_INFO("{} heartbeat", client_id_);
+  LOG_INFO("{} heartbeat {}:{}", client_id_, public_ip, public_port);
   enqueue(bytes);
   arm_heartbeat();
 }

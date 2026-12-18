@@ -40,6 +40,9 @@ public:
   void set_business_handler(std::function<void(const std::string& payload)> handler);
   void send_business(std::string payload);
 
+  // UDP 心跳应答里的公网地址。
+  void set_public_address(const std::string& ip, unsigned short port);
+
 private:
   WSSClient();
   ~WSSClient();
@@ -77,7 +80,10 @@ private:
   std::string remote_;
   std::string client_id_;
   std::string display_name_;
+  std::string public_ip_;
   unsigned short port_ = 0;
+  unsigned short public_port_ = 0;
+  std::mutex public_mu_;
 
   std::mutex business_mu_;
   std::function<void(const std::string&)> business_handler_;
