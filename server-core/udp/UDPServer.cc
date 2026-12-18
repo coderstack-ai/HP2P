@@ -6,12 +6,17 @@
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 
 namespace {
 
 constexpr std::int64_t kMaxClockSkewMs = 5000;
+
+void fail_start(const char* what, unsigned short port, const boost::system::error_code& ec) {
+  throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
+}
 
 std::int64_t now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -64,15 +69,19 @@ void UDPServer::start(unsigned short port) {
   const auto endpoint = boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), port_);
   socket_.open(endpoint.protocol(), ec);
   if (ec) {
-    throw std::system_error(ec, "udp open");
+    fail_start("udp open", port_, ec);
   }
   socket_.set_option(boost::asio::socket_base::reuse_address(true), ec);
   if (ec) {
-    throw std::system_error(ec, "udp set_option");
+    const auto option_ec = ec;
+    socket_.close(ec);
+    fail_start("udp set_option", port_, option_ec);
   }
   socket_.bind(endpoint, ec);
   if (ec) {
-    throw std::system_error(ec, "udp bind");
+    const auto bind_ec = ec;
+    socket_.close(ec);
+    fail_start("udp bind", port_, bind_ec);
   }
 
   LOG_INFO("udp listen: {}", port_);

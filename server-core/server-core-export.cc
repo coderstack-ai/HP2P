@@ -4,6 +4,7 @@
 #include "UDPServer.h"
 #include "WSServer.h"
 
+#include <iostream>
 #include <stdexcept>
 
 extern "C" int ServerCoreCreate(std::uint16_t ws_port, std::uint16_t udp_port, ServerCoreBusinessFn fn, void* user) {
@@ -21,6 +22,7 @@ extern "C" int ServerCoreCreate(std::uint16_t ws_port, std::uint16_t udp_port, S
     WSServer::GetInstance().start(ws_port, udp_port);
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());
+    std::cerr << ex.what() << std::endl;
     return 1;
   }
   return 0;
