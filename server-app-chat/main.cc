@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
   const std::string program_name = GetProgramName(argv[0]);
   LoggerInit("./" + program_name + ".log");
 
-  unsigned short port = 9001;
+  unsigned short port = 9110;
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];

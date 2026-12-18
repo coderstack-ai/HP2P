@@ -3,8 +3,10 @@
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl/context.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core.hpp>
+#include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>
 
 #include <atomic>
@@ -19,6 +21,7 @@
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;
 namespace net = boost::asio;
+namespace ssl = net::ssl;
 using tcp = net::ip::tcp;
 
 // 连到服务器的 WebSocket 客户端。登陆和心跳在本层处理，业务 payload 原样上交。
@@ -29,9 +32,10 @@ public:
   Client(const Client&) = delete;
   Client& operator=(const Client&) = delete;
 
+  // connect_host 是实际连接的地址，server_name 用于 TLS 证书和 WebSocket 的 Host。
   // 已经连接时直接返回。登陆被拒绝或超时会抛异常。
-  void start(const std::string& host, std::uint16_t port, const std::string& client_id,
-             const std::string& display_name);
+  void start(const std::string& connect_host, const std::string& server_name, std::uint16_t port,
+             const std::string& client_id, const std::string& display_name);
 
   void set_business_handler(std::function<void(const std::string& payload)> handler);
   void send_business(std::string payload);
@@ -47,6 +51,7 @@ private:
   void do_resolve();
   void on_resolve(beast::error_code ec, tcp::resolver::results_type results);
   void on_connect(beast::error_code ec, tcp::resolver::results_type::endpoint_type endpoint);
+  void on_ssl_handshake(beast::error_code ec);
   void on_handshake(beast::error_code ec);
   void do_read();
   void on_read(beast::error_code ec, std::size_t bytes_transferred);
@@ -59,14 +64,16 @@ private:
   void deliver_business(const std::string& payload);
 
   net::io_context ioc_;
+  ssl::context ssl_ctx_;
   tcp::resolver resolver_;
-  websocket::stream<beast::tcp_stream> ws_;
+  websocket::stream<beast::ssl_stream<beast::tcp_stream>> ws_;
   net::steady_timer timer_;
   beast::flat_buffer buffer_;
   std::deque<std::string> queue_;
   std::thread worker_;
 
-  std::string host_;
+  std::string connect_host_;
+  std::string server_name_;
   std::string remote_;
   std::string client_id_;
   std::string display_name_;

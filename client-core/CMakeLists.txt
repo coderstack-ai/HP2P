@@ -13,11 +13,15 @@ target_include_directories(client-core
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+find_package(OpenSSL REQUIRED)
+
 target_link_libraries(client-core
   PRIVATE
     hybrid_proto
     hybrid_common
     Boost::beast
+    OpenSSL::SSL
+    OpenSSL::Crypto
     Threads::Threads)
 
 set_target_properties(client-core PROPERTIES

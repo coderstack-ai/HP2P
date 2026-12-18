@@ -3,6 +3,9 @@
 #include "codec.h"
 #include "logger.h"
 
+#include <boost/asio/ssl/host_name_verification.hpp>
+#include <openssl/ssl.h>
+
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -28,7 +31,11 @@ Client& Client::GetInstance() {
   return instance;
 }
 
-Client::Client() : resolver_(ioc_), ws_(ioc_), timer_(ioc_) {}
+Client::Client()
+    : ssl_ctx_(ssl::context::tls_client), resolver_(ioc_), ws_(ioc_, ssl_ctx_), timer_(ioc_) {
+  ssl_ctx_.set_default_verify_paths();
+  ssl_ctx_.set_verify_mode(ssl::verify_peer);
+}
 
 Client::~Client() { stop_worker(); }
 
@@ -100,7 +107,7 @@ void Client::fail(const std::string& reason) {
     timer_.cancel();
     running_.store(false);
     if (!reason.empty()) {
-      LOG_INFO("{} close: {}", remote_.empty() ? host_ : remote_, reason);
+      LOG_INFO("{} close: {}", remote_.empty() ? server_name_ : remote_, reason);
     }
     beast::error_code ec;
     auto& socket = beast::get_lowest_layer(ws_).socket();
@@ -111,17 +118,18 @@ void Client::fail(const std::string& reason) {
   complete_login(false, reason.empty() ? "connection closed" : reason);
 }
 
-void Client::start(const std::string& host, std::uint16_t port, const std::string& client_id,
-                   const std::string& display_name) {
+void Client::start(const std::string& connect_host, const std::string& server_name,
+                   std::uint16_t port, const std::string& client_id, const std::string& display_name) {
   if (running_.load()) {
     return;
   }
-  if (host.empty() || client_id.empty() || client_id.size() > kMaxIdBytes ||
-      display_name.size() > kMaxIdBytes) {
+  if (connect_host.empty() || server_name.empty() || client_id.empty() ||
+      client_id.size() > kMaxIdBytes || display_name.size() > kMaxIdBytes) {
     throw std::runtime_error("invalid client id");
   }
 
-  host_ = host;
+  connect_host_ = connect_host;
+  server_name_ = server_name;
   port_ = port;
   client_id_ = client_id;
   display_name_ = display_name;
@@ -159,7 +167,7 @@ void Client::start(const std::string& host, std::uint16_t port, const std::strin
 }
 
 void Client::do_resolve() {
-  resolver_.async_resolve(host_, std::to_string(port_),
+  resolver_.async_resolve(connect_host_, std::to_string(port_),
                           beast::bind_front_handler(&Client::on_resolve, this));
 }
 
@@ -179,6 +187,21 @@ void Client::on_connect(beast::error_code ec, tcp::resolver::results_type::endpo
     return;
   }
   remote_ = endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
+  if (!SSL_set_tlsext_host_name(ws_.next_layer().native_handle(), server_name_.c_str())) {
+    fail("sni failed");
+    return;
+  }
+  ws_.next_layer().set_verify_callback(ssl::host_name_verification(server_name_));
+  beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
+  ws_.next_layer().async_handshake(ssl::stream_base::client,
+                                   beast::bind_front_handler(&Client::on_ssl_handshake, this));
+}
+
+void Client::on_ssl_handshake(beast::error_code ec) {
+  if (ec) {
+    fail(ec.message());
+    return;
+  }
   beast::get_lowest_layer(ws_).expires_never();
 
   websocket::stream_base::timeout timeout;
@@ -188,7 +211,7 @@ void Client::on_connect(beast::error_code ec, tcp::resolver::results_type::endpo
   ws_.set_option(timeout);
   ws_.read_message_max(kMaxMessageBytes);
 
-  ws_.async_handshake(host_, "/", beast::bind_front_handler(&Client::on_handshake, this));
+  ws_.async_handshake(server_name_, "/", beast::bind_front_handler(&Client::on_handshake, this));
 }
 
 void Client::on_handshake(beast::error_code ec) {

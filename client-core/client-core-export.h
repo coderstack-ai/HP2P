@@ -12,9 +12,10 @@ extern "C" {
 /* 业务消息的 payload 原样回调，由调用方解码。data 只在回调期间有效。fn 可以为空。 */
 typedef void (*ClientCoreBusinessFn)(const uint8_t* data, uint32_t size, void* user);
 
-/* 连接 host:port，发送登陆并保持心跳。已经连接时直接返回。成功返回 0。 */
-CLIENT_CORE_API int ClientCoreCreate(const char* host, uint16_t port, const char* client_id,
-                                     const char* display_name, ClientCoreBusinessFn fn, void* user);
+/* 连接 connect_host:port。server_name 用于 TLS 和 WebSocket Host，为空时与 connect_host 相同。成功返回 0。 */
+CLIENT_CORE_API int ClientCoreCreate(const char* connect_host, const char* server_name, uint16_t port,
+                                     const char* client_id, const char* display_name,
+                                     ClientCoreBusinessFn fn, void* user);
 
 /* 发送一条业务消息。payload 原样交给对端，由对端业务层解码。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreSend(const uint8_t* data, uint32_t size);

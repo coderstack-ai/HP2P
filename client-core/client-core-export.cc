@@ -6,10 +6,11 @@
 #include <stdexcept>
 #include <string>
 
-extern "C" int ClientCoreCreate(const char* host, std::uint16_t port, const char* client_id,
-                                const char* display_name, ClientCoreBusinessFn fn, void* user) {
+extern "C" int ClientCoreCreate(const char* connect_host, const char* server_name, std::uint16_t port,
+                                const char* client_id, const char* display_name, ClientCoreBusinessFn fn,
+                                void* user) {
   try {
-    if (!host || !client_id) {
+    if (!connect_host || !client_id) {
       throw std::runtime_error("missing host or client id");
     }
     if (!fn) {
@@ -21,7 +22,8 @@ extern "C" int ClientCoreCreate(const char* host, std::uint16_t port, const char
                static_cast<std::uint32_t>(payload.size()), user);
           });
     }
-    Client::GetInstance().start(host, port, client_id, display_name ? display_name : "");
+    const char* name = (server_name && server_name[0] != '\0') ? server_name : connect_host;
+    Client::GetInstance().start(connect_host, name, port, client_id, display_name ? display_name : "");
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
     return 1;
