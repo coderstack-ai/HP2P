@@ -2,7 +2,7 @@
 
 #include "codec.h"
 #include "logger.h"
-#include "server.h"
+#include "WSServer.h"
 
 #include <boost/asio/dispatch.hpp>
 
@@ -27,11 +27,12 @@ std::int64_t now_ms() {
 
 WSSession::WSSession(tcp::socket &&socket,
                      std::shared_ptr<ClientRegistry> registry,
-                     int heartbeat_timeout_ms, std::string remote_endpoint)
+                     int heartbeat_timeout_ms, std::string remote_endpoint,
+                     unsigned short udp_port)
     : ws_(std::move(socket)), timer_(ws_.get_executor()),
       registry_(std::move(registry)),
       remote_endpoint_(std::move(remote_endpoint)),
-      heartbeat_timeout_ms_(heartbeat_timeout_ms) {}
+      heartbeat_timeout_ms_(heartbeat_timeout_ms), udp_port_(udp_port) {}
 
 void WSSession::run() {
   net::dispatch(
@@ -175,6 +176,7 @@ void WSSession::handle_message(const char *data, std::size_t size) {
     ack.set_accepted(true);
     ack.set_client_id(client_id_);
     ack.set_message("online");
+    ack.set_udp_port(udp_port_);
     enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK, ack));
     return;
   }
@@ -200,7 +202,7 @@ void WSSession::handle_message(const char *data, std::size_t size) {
       begin_close("login required");
       return;
     }
-    Server::GetInstance().deliver_business(client_id_, envelope.payload());
+    WSServer::GetInstance().deliver_business(client_id_, envelope.payload());
     return;
   }
   default:

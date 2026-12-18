@@ -1,5 +1,6 @@
-#include "client.h"
+#include "WSSClient.h"
 
+#include "UDPClient.h"
 #include "codec.h"
 #include "logger.h"
 
@@ -26,21 +27,21 @@ std::int64_t now_ms() {
 
 } // namespace
 
-Client &Client::GetInstance() {
-  static Client instance;
+WSSClient &WSSClient::GetInstance() {
+  static WSSClient instance;
   return instance;
 }
 
-Client::Client()
+WSSClient::WSSClient()
     : ssl_ctx_(ssl::context::tls_client), resolver_(ioc_), ws_(ioc_, ssl_ctx_),
       timer_(ioc_) {
   ssl_ctx_.set_default_verify_paths();
   ssl_ctx_.set_verify_mode(ssl::verify_peer);
 }
 
-Client::~Client() { stop_worker(); }
+WSSClient::~WSSClient() { stop_worker(); }
 
-void Client::stop_worker() {
+void WSSClient::stop_worker() {
   ioc_.stop();
   beast::error_code ec;
   auto &socket = beast::get_lowest_layer(ws_).socket();
@@ -52,13 +53,13 @@ void Client::stop_worker() {
   }
 }
 
-void Client::set_business_handler(
+void WSSClient::set_business_handler(
     std::function<void(const std::string &payload)> handler) {
   std::lock_guard<std::mutex> lock(business_mu_);
   business_handler_ = std::move(handler);
 }
 
-void Client::deliver_business(const std::string &payload) {
+void WSSClient::deliver_business(const std::string &payload) {
   std::function<void(const std::string &)> handler;
   {
     std::lock_guard<std::mutex> lock(business_mu_);
@@ -69,7 +70,7 @@ void Client::deliver_business(const std::string &payload) {
   }
 }
 
-void Client::send_business(std::string payload) {
+void WSSClient::send_business(std::string payload) {
   if (!running_.load()) {
     throw std::runtime_error("not connected");
   }
@@ -90,7 +91,7 @@ void Client::send_business(std::string payload) {
   });
 }
 
-void Client::complete_login(bool ok, std::string error) {
+void WSSClient::complete_login(bool ok, std::string error) {
   std::lock_guard<std::mutex> lock(login_mu_);
   if (login_finished_) {
     return;
@@ -104,7 +105,7 @@ void Client::complete_login(bool ok, std::string error) {
   login_cv_.notify_one();
 }
 
-void Client::fail(const std::string &reason) {
+void WSSClient::fail(const std::string &reason) {
   if (!closing_) {
     closing_ = true;
     timer_.cancel();
@@ -122,7 +123,7 @@ void Client::fail(const std::string &reason) {
   complete_login(false, reason.empty() ? "connection closed" : reason);
 }
 
-void Client::start(const std::string &connect_host,
+void WSSClient::start(const std::string &connect_host,
                    const std::string &server_name, std::uint16_t port,
                    const std::string &client_id,
                    const std::string &display_name) {
@@ -173,12 +174,12 @@ void Client::start(const std::string &connect_host,
   }
 }
 
-void Client::do_resolve() {
+void WSSClient::do_resolve() {
   resolver_.async_resolve(connect_host_, std::to_string(port_),
-                          beast::bind_front_handler(&Client::on_resolve, this));
+                          beast::bind_front_handler(&WSSClient::on_resolve, this));
 }
 
-void Client::on_resolve(beast::error_code ec,
+void WSSClient::on_resolve(beast::error_code ec,
                         tcp::resolver::results_type results) {
   if (ec) {
     fail(ec.message());
@@ -186,10 +187,10 @@ void Client::on_resolve(beast::error_code ec,
   }
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
   beast::get_lowest_layer(ws_).async_connect(
-      results, beast::bind_front_handler(&Client::on_connect, this));
+      results, beast::bind_front_handler(&WSSClient::on_connect, this));
 }
 
-void Client::on_connect(beast::error_code ec,
+void WSSClient::on_connect(beast::error_code ec,
                         tcp::resolver::results_type::endpoint_type endpoint) {
   if (ec) {
     fail(ec.message());
@@ -207,10 +208,10 @@ void Client::on_connect(beast::error_code ec,
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
   ws_.next_layer().async_handshake(
       ssl::stream_base::client,
-      beast::bind_front_handler(&Client::on_ssl_handshake, this));
+      beast::bind_front_handler(&WSSClient::on_ssl_handshake, this));
 }
 
-void Client::on_ssl_handshake(beast::error_code ec) {
+void WSSClient::on_ssl_handshake(beast::error_code ec) {
   if (ec) {
     fail(ec.message());
     return;
@@ -225,10 +226,10 @@ void Client::on_ssl_handshake(beast::error_code ec) {
   ws_.read_message_max(kMaxMessageBytes);
 
   ws_.async_handshake(server_name_, "/ws",
-                      beast::bind_front_handler(&Client::on_handshake, this));
+                      beast::bind_front_handler(&WSSClient::on_handshake, this));
 }
 
-void Client::on_handshake(beast::error_code ec) {
+void WSSClient::on_handshake(beast::error_code ec) {
   if (ec) {
     fail(ec.message());
     return;
@@ -246,11 +247,11 @@ void Client::on_handshake(beast::error_code ec) {
   do_read();
 }
 
-void Client::do_read() {
-  ws_.async_read(buffer_, beast::bind_front_handler(&Client::on_read, this));
+void WSSClient::do_read() {
+  ws_.async_read(buffer_, beast::bind_front_handler(&WSSClient::on_read, this));
 }
 
-void Client::on_read(beast::error_code ec, std::size_t) {
+void WSSClient::on_read(beast::error_code ec, std::size_t) {
   if (closing_) {
     return;
   }
@@ -274,7 +275,7 @@ void Client::on_read(beast::error_code ec, std::size_t) {
   }
 }
 
-void Client::handle_message(const char *data, std::size_t size) {
+void WSSClient::handle_message(const char *data, std::size_t size) {
   if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     fail("message too large");
     return;
@@ -297,6 +298,12 @@ void Client::handle_message(const char *data, std::size_t size) {
       fail(ack.message().empty() ? "login rejected" : ack.message());
       return;
     }
+    const auto udp_port = ack.udp_port();
+    if (udp_port == 0 || udp_port > 65535) {
+      fail("missing udp port");
+      return;
+    }
+    UDPClient::GetInstance().set_port(static_cast<unsigned short>(udp_port));
     logged_in_ = true;
     LOG_INFO("{} login: {}", remote_, client_id_);
     arm_heartbeat();
@@ -329,21 +336,21 @@ void Client::handle_message(const char *data, std::size_t size) {
   }
 }
 
-void Client::enqueue(std::string message) {
+void WSSClient::enqueue(std::string message) {
   queue_.push_back(std::move(message));
   if (!writing_) {
     start_write();
   }
 }
 
-void Client::start_write() {
+void WSSClient::start_write() {
   writing_ = true;
   ws_.binary(true);
   ws_.async_write(net::buffer(queue_.front()),
-                  beast::bind_front_handler(&Client::on_write, this));
+                  beast::bind_front_handler(&WSSClient::on_write, this));
 }
 
-void Client::on_write(beast::error_code ec, std::size_t) {
+void WSSClient::on_write(beast::error_code ec, std::size_t) {
   if (ec) {
     if (ec != net::error::operation_aborted) {
       LOG_INFO("{} write: {}", remote_, ec.message());
@@ -360,15 +367,15 @@ void Client::on_write(beast::error_code ec, std::size_t) {
   writing_ = false;
 }
 
-void Client::arm_heartbeat() {
+void WSSClient::arm_heartbeat() {
   if (closing_) {
     return;
   }
   timer_.expires_after(kHeartbeatInterval);
-  timer_.async_wait(beast::bind_front_handler(&Client::on_heartbeat, this));
+  timer_.async_wait(beast::bind_front_handler(&WSSClient::on_heartbeat, this));
 }
 
-void Client::on_heartbeat(beast::error_code ec) {
+void WSSClient::on_heartbeat(beast::error_code ec) {
   if (ec || closing_ || !logged_in_) {
     return;
   }

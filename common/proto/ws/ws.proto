@@ -30,6 +30,8 @@ message LoginAck {
   bool accepted = 1;
   string client_id = 2;
   string message = 3;
+  // 服务器 UDP 端口。登陆成功后客户端向这个端口打洞。
+  uint32 udp_port = 4;
 }
 
 message Heartbeat {

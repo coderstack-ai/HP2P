@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package hybrid.udp;
+
+// 一条 UDP 数据报。和 WebSocket 的会话协议分开。
+message Datagram {
+  DatagramType type = 1;
+  bytes payload = 2;
+  // 发送方的 Unix 毫秒时间。与对端相差超过 5 秒则忽略。
+  int64 time_ms = 3;
+}
+
+enum DatagramType {
+  DATAGRAM_TYPE_UNSPECIFIED = 0;
+  DATAGRAM_TYPE_HEARTBEAT = 1;
+  DATAGRAM_TYPE_HEARTBEAT_ACK = 2;
+}
+
+message Heartbeat {
+  int64 client_time_ms = 1;
+}
+
+message HeartbeatAck {
+  int64 server_time_ms = 1;
+  string public_ip = 2;
+  uint32 public_port = 3;
+}

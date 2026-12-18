@@ -1,6 +1,7 @@
 #include "client-core-export.h"
 
-#include "client.h"
+#include "UDPClient.h"
+#include "WSSClient.h"
 #include "logger.h"
 
 #include <stdexcept>
@@ -14,16 +15,17 @@ extern "C" int ClientCoreCreate(const char* connect_host, const char* server_nam
       throw std::runtime_error("missing host or client id");
     }
     if (!fn) {
-      Client::GetInstance().set_business_handler(nullptr);
+      WSSClient::GetInstance().set_business_handler(nullptr);
     } else {
-      Client::GetInstance().set_business_handler(
+      WSSClient::GetInstance().set_business_handler(
           [fn, user](const std::string& payload) {
             fn(reinterpret_cast<const std::uint8_t*>(payload.data()),
                static_cast<std::uint32_t>(payload.size()), user);
           });
     }
+    UDPClient::GetInstance().start(connect_host);
     const char* name = (server_name && server_name[0] != '\0') ? server_name : connect_host;
-    Client::GetInstance().start(connect_host, name, port, client_id, display_name ? display_name : "");
+    WSSClient::GetInstance().start(connect_host, name, port, client_id, display_name ? display_name : "");
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
     return 1;
@@ -38,7 +40,7 @@ extern "C" int ClientCoreSend(const std::uint8_t* data, std::uint32_t size) {
     }
     const std::string payload(size == 0 ? std::string()
                                         : std::string(reinterpret_cast<const char*>(data), size));
-    Client::GetInstance().send_business(payload);
+    WSSClient::GetInstance().send_business(payload);
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
     return 1;

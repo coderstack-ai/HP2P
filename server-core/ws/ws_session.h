@@ -23,7 +23,8 @@ class WSSession : public std::enable_shared_from_this<WSSession> {
   WSSession(tcp::socket&& socket,
             std::shared_ptr<ClientRegistry> registry,
             int heartbeat_timeout_ms,
-            std::string remote_endpoint);
+            std::string remote_endpoint,
+            unsigned short udp_port);
 
   void run();
   void request_close(std::string reason);
@@ -53,6 +54,7 @@ class WSSession : public std::enable_shared_from_this<WSSession> {
   std::string display_name_;
   std::uint64_t token_ = 0;
   int heartbeat_timeout_ms_ = 0;
+  unsigned short udp_port_ = 0;
   bool writing_ = false;
   bool closing_ = false;
   bool close_after_drain_ = false;

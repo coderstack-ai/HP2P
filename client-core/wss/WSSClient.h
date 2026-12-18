@@ -1,5 +1,5 @@
-#ifndef HYBRID_CLIENT_CORE_CLIENT_H_
-#define HYBRID_CLIENT_CORE_CLIENT_H_
+#ifndef HYBRID_CLIENT_CORE_WSS_CLIENT_H_
+#define HYBRID_CLIENT_CORE_WSS_CLIENT_H_
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -25,12 +25,12 @@ namespace ssl = net::ssl;
 using tcp = net::ip::tcp;
 
 // 连到服务器的 WebSocket 客户端。登陆和心跳在本层处理，业务 payload 原样上交。
-class Client {
+class WSSClient {
 public:
-  static Client& GetInstance();
+  static WSSClient& GetInstance();
 
-  Client(const Client&) = delete;
-  Client& operator=(const Client&) = delete;
+  WSSClient(const WSSClient&) = delete;
+  WSSClient& operator=(const WSSClient&) = delete;
 
   // connect_host 是实际连接的地址，server_name 用于 TLS 证书和 WebSocket 的 Host。
   // 已经连接时直接返回。登陆被拒绝或超时会抛异常。
@@ -41,8 +41,8 @@ public:
   void send_business(std::string payload);
 
 private:
-  Client();
-  ~Client();
+  WSSClient();
+  ~WSSClient();
 
   void stop_worker();
   void complete_login(bool ok, std::string error);

@@ -1,6 +1,7 @@
 add_library(client-core STATIC
   client-core-export.cc
-  src/client.cc)
+  wss/WSSClient.cc
+  udp/UDPClient.cc)
 
 if(WIN32)
   target_compile_definitions(client-core PRIVATE
@@ -11,7 +12,9 @@ endif()
 
 target_include_directories(client-core
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/wss"
+    "${CMAKE_CURRENT_SOURCE_DIR}/udp")
 
 find_package(OpenSSL REQUIRED)
 

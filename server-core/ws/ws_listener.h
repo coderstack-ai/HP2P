@@ -10,7 +10,8 @@ class WSListener : public std::enable_shared_from_this<WSListener> {
   WSListener(net::io_context& ioc,
            tcp::endpoint endpoint,
            std::shared_ptr<ClientRegistry> registry,
-           int heartbeat_timeout_ms);
+           int heartbeat_timeout_ms,
+           unsigned short udp_port);
 
   void run();
   void close();
@@ -23,6 +24,7 @@ class WSListener : public std::enable_shared_from_this<WSListener> {
   tcp::acceptor acceptor_;
   std::shared_ptr<ClientRegistry> registry_;
   int heartbeat_timeout_ms_ = 0;
+  unsigned short udp_port_ = 0;
 };
 
 #endif
