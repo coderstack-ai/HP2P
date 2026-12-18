@@ -16,7 +16,7 @@ namespace {
 constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
 constexpr std::size_t kMaxIdBytes = 128;
 constexpr auto kConnectTimeout = std::chrono::seconds(35);
-constexpr auto kHeartbeatInterval = std::chrono::seconds(10);
+constexpr auto kHeartbeatInterval = std::chrono::seconds(30);
 
 std::int64_t now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -24,15 +24,16 @@ std::int64_t now_ms() {
       .count();
 }
 
-}  // namespace
+} // namespace
 
-Client& Client::GetInstance() {
+Client &Client::GetInstance() {
   static Client instance;
   return instance;
 }
 
 Client::Client()
-    : ssl_ctx_(ssl::context::tls_client), resolver_(ioc_), ws_(ioc_, ssl_ctx_), timer_(ioc_) {
+    : ssl_ctx_(ssl::context::tls_client), resolver_(ioc_), ws_(ioc_, ssl_ctx_),
+      timer_(ioc_) {
   ssl_ctx_.set_default_verify_paths();
   ssl_ctx_.set_verify_mode(ssl::verify_peer);
 }
@@ -42,7 +43,7 @@ Client::~Client() { stop_worker(); }
 void Client::stop_worker() {
   ioc_.stop();
   beast::error_code ec;
-  auto& socket = beast::get_lowest_layer(ws_).socket();
+  auto &socket = beast::get_lowest_layer(ws_).socket();
   if (socket.is_open()) {
     socket.close(ec);
   }
@@ -51,13 +52,14 @@ void Client::stop_worker() {
   }
 }
 
-void Client::set_business_handler(std::function<void(const std::string& payload)> handler) {
+void Client::set_business_handler(
+    std::function<void(const std::string &payload)> handler) {
   std::lock_guard<std::mutex> lock(business_mu_);
   business_handler_ = std::move(handler);
 }
 
-void Client::deliver_business(const std::string& payload) {
-  std::function<void(const std::string&)> handler;
+void Client::deliver_business(const std::string &payload) {
+  std::function<void(const std::string &)> handler;
   {
     std::lock_guard<std::mutex> lock(business_mu_);
     handler = business_handler_;
@@ -78,7 +80,8 @@ void Client::send_business(std::string payload) {
     if (closing_ || !logged_in_) {
       return;
     }
-    const auto bytes = encode_payload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
+    const auto bytes =
+        encode_payload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
     if (bytes.empty()) {
       LOG_INFO("{} write: encode business failed", remote_);
       return;
@@ -101,16 +104,17 @@ void Client::complete_login(bool ok, std::string error) {
   login_cv_.notify_one();
 }
 
-void Client::fail(const std::string& reason) {
+void Client::fail(const std::string &reason) {
   if (!closing_) {
     closing_ = true;
     timer_.cancel();
     running_.store(false);
     if (!reason.empty()) {
-      LOG_INFO("{} close: {}", remote_.empty() ? server_name_ : remote_, reason);
+      LOG_INFO("{} close: {}", remote_.empty() ? server_name_ : remote_,
+               reason);
     }
     beast::error_code ec;
-    auto& socket = beast::get_lowest_layer(ws_).socket();
+    auto &socket = beast::get_lowest_layer(ws_).socket();
     if (socket.is_open()) {
       socket.close(ec);
     }
@@ -118,8 +122,10 @@ void Client::fail(const std::string& reason) {
   complete_login(false, reason.empty() ? "connection closed" : reason);
 }
 
-void Client::start(const std::string& connect_host, const std::string& server_name,
-                   std::uint16_t port, const std::string& client_id, const std::string& display_name) {
+void Client::start(const std::string &connect_host,
+                   const std::string &server_name, std::uint16_t port,
+                   const std::string &client_id,
+                   const std::string &display_name) {
   if (running_.load()) {
     return;
   }
@@ -154,7 +160,8 @@ void Client::start(const std::string& connect_host, const std::string& server_na
   std::string error = "login timeout";
   {
     std::unique_lock<std::mutex> lock(login_mu_);
-    login_cv_.wait_for(lock, kConnectTimeout, [this] { return login_finished_; });
+    login_cv_.wait_for(lock, kConnectTimeout,
+                       [this] { return login_finished_; });
     ok = login_finished_ && login_ok_;
     if (!login_error_.empty()) {
       error = login_error_;
@@ -171,30 +178,36 @@ void Client::do_resolve() {
                           beast::bind_front_handler(&Client::on_resolve, this));
 }
 
-void Client::on_resolve(beast::error_code ec, tcp::resolver::results_type results) {
+void Client::on_resolve(beast::error_code ec,
+                        tcp::resolver::results_type results) {
   if (ec) {
     fail(ec.message());
     return;
   }
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
-  beast::get_lowest_layer(ws_).async_connect(results,
-                                             beast::bind_front_handler(&Client::on_connect, this));
+  beast::get_lowest_layer(ws_).async_connect(
+      results, beast::bind_front_handler(&Client::on_connect, this));
 }
 
-void Client::on_connect(beast::error_code ec, tcp::resolver::results_type::endpoint_type endpoint) {
+void Client::on_connect(beast::error_code ec,
+                        tcp::resolver::results_type::endpoint_type endpoint) {
   if (ec) {
     fail(ec.message());
     return;
   }
-  remote_ = endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
-  if (!SSL_set_tlsext_host_name(ws_.next_layer().native_handle(), server_name_.c_str())) {
+  remote_ =
+      endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
+  if (!SSL_set_tlsext_host_name(ws_.next_layer().native_handle(),
+                                server_name_.c_str())) {
     fail("sni failed");
     return;
   }
-  ws_.next_layer().set_verify_callback(ssl::host_name_verification(server_name_));
+  ws_.next_layer().set_verify_callback(
+      ssl::host_name_verification(server_name_));
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
-  ws_.next_layer().async_handshake(ssl::stream_base::client,
-                                   beast::bind_front_handler(&Client::on_ssl_handshake, this));
+  ws_.next_layer().async_handshake(
+      ssl::stream_base::client,
+      beast::bind_front_handler(&Client::on_ssl_handshake, this));
 }
 
 void Client::on_ssl_handshake(beast::error_code ec) {
@@ -211,7 +224,8 @@ void Client::on_ssl_handshake(beast::error_code ec) {
   ws_.set_option(timeout);
   ws_.read_message_max(kMaxMessageBytes);
 
-  ws_.async_handshake(server_name_, "/", beast::bind_front_handler(&Client::on_handshake, this));
+  ws_.async_handshake(server_name_, "/ws",
+                      beast::bind_front_handler(&Client::on_handshake, this));
 }
 
 void Client::on_handshake(beast::error_code ec) {
@@ -253,14 +267,14 @@ void Client::on_read(beast::error_code ec, std::size_t) {
   }
 
   const auto data = buffer_.data();
-  handle_message(static_cast<const char*>(data.data()), data.size());
+  handle_message(static_cast<const char *>(data.data()), data.size());
   buffer_.consume(buffer_.size());
   if (!closing_) {
     do_read();
   }
 }
 
-void Client::handle_message(const char* data, std::size_t size) {
+void Client::handle_message(const char *data, std::size_t size) {
   if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     fail("message too large");
     return;
@@ -273,45 +287,45 @@ void Client::handle_message(const char* data, std::size_t size) {
   }
 
   switch (envelope.type()) {
-    case hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK: {
-      if (logged_in_) {
-        fail("duplicate login ack");
-        return;
-      }
-      hybrid::p2p::LoginAck ack;
-      if (!ack.ParseFromString(envelope.payload()) || !ack.accepted()) {
-        fail(ack.message().empty() ? "login rejected" : ack.message());
-        return;
-      }
-      logged_in_ = true;
-      LOG_INFO("{} login: {}", remote_, client_id_);
-      arm_heartbeat();
-      complete_login(true, {});
+  case hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK: {
+    if (logged_in_) {
+      fail("duplicate login ack");
       return;
     }
-    case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK: {
-      if (!logged_in_) {
-        fail("login required");
-        return;
-      }
-      hybrid::p2p::HeartbeatAck ack;
-      if (!ack.ParseFromString(envelope.payload())) {
-        fail("invalid heartbeat ack");
-        return;
-      }
+    hybrid::p2p::LoginAck ack;
+    if (!ack.ParseFromString(envelope.payload()) || !ack.accepted()) {
+      fail(ack.message().empty() ? "login rejected" : ack.message());
       return;
     }
-    case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
-      if (!logged_in_) {
-        fail("login required");
-        return;
-      }
-      deliver_business(envelope.payload());
+    logged_in_ = true;
+    LOG_INFO("{} login: {}", remote_, client_id_);
+    arm_heartbeat();
+    complete_login(true, {});
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK: {
+    if (!logged_in_) {
+      fail("login required");
       return;
     }
-    default:
-      fail("unsupported message");
+    hybrid::p2p::HeartbeatAck ack;
+    if (!ack.ParseFromString(envelope.payload())) {
+      fail("invalid heartbeat ack");
       return;
+    }
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
+    if (!logged_in_) {
+      fail("login required");
+      return;
+    }
+    deliver_business(envelope.payload());
+    return;
+  }
+  default:
+    fail("unsupported message");
+    return;
   }
 }
 
@@ -325,7 +339,8 @@ void Client::enqueue(std::string message) {
 void Client::start_write() {
   writing_ = true;
   ws_.binary(true);
-  ws_.async_write(net::buffer(queue_.front()), beast::bind_front_handler(&Client::on_write, this));
+  ws_.async_write(net::buffer(queue_.front()),
+                  beast::bind_front_handler(&Client::on_write, this));
 }
 
 void Client::on_write(beast::error_code ec, std::size_t) {
@@ -359,11 +374,13 @@ void Client::on_heartbeat(beast::error_code ec) {
   }
   hybrid::p2p::Heartbeat heartbeat;
   heartbeat.set_client_time_ms(now_ms());
-  const auto bytes = encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
+  const auto bytes =
+      encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
   if (bytes.empty()) {
     fail("encode heartbeat failed");
     return;
   }
+  LOG_INFO("{} heartbeat", client_id_);
   enqueue(bytes);
   arm_heartbeat();
 }

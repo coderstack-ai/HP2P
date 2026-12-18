@@ -6,6 +6,7 @@
 #include <chrono>
 #include <clocale>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -59,8 +60,36 @@ void parse_server(const std::string& value, std::string& connect_host, std::stri
   }
 }
 
+bool is_client_id(const std::string& id) {
+  if (id.size() < 6 || id.size() > 12) {
+    return false;
+  }
+  for (const char ch : id) {
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string random_client_id() {
+  std::random_device device;
+  std::mt19937 rng(device());
+  std::uniform_int_distribution<int> length_dist(6, 12);
+  std::uniform_int_distribution<int> first_dist(1, 9);
+  std::uniform_int_distribution<int> digit_dist(0, 9);
+  const int length = length_dist(rng);
+  std::string id;
+  id.reserve(static_cast<std::size_t>(length));
+  id.push_back(static_cast<char>('0' + first_dist(rng)));
+  for (int i = 1; i < length; ++i) {
+    id.push_back(static_cast<char>('0' + digit_dist(rng)));
+  }
+  return id;
+}
+
 void print_usage() {
-  std::cout << "用法: client-app-chat [--server 域名或IP@域名] [--id 客户端id] [--name 显示名]\n"
+  std::cout << "用法: client-app-chat [--server 域名或IP@域名] [--id 6到12位数字] [--name 显示名]\n"
                "默认服务器: 121.196.149.66@hchat.0444.top\n";
 }
 
@@ -76,7 +105,7 @@ int main(int argc, char **argv) {
 
   std::string connect_host = "121.196.149.66";
   std::string server_name = "hchat.0444.top";
-  std::string client_id = "client-1";
+  std::string client_id;
   std::string display_name = "client-1";
   try {
     for (int i = 1; i < argc; ++i) {
@@ -93,6 +122,9 @@ int main(int argc, char **argv) {
         if (arg == "--server") {
           parse_server(value, connect_host, server_name);
         } else if (arg == "--id") {
+          if (!is_client_id(value)) {
+            throw std::runtime_error("客户端id必须是6到12位数字");
+          }
           client_id = value;
         } else {
           display_name = value;
@@ -100,6 +132,9 @@ int main(int argc, char **argv) {
       } else {
         throw std::runtime_error("未知参数: " + arg);
       }
+    }
+    if (client_id.empty()) {
+      client_id = random_client_id();
     }
   } catch (const std::exception &ex) {
     std::cerr << ex.what() << '\n';

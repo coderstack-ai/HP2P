@@ -7,6 +7,8 @@ package hybrid.p2p;
 message Envelope {
   MessageType type = 1;
   bytes payload = 2;
+  // 发送方的 Unix 毫秒时间。服务器与客户端相差超过 5 秒则断开。
+  int64 time_ms = 3;
 }
 
 enum MessageType {
