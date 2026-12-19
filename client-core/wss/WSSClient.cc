@@ -334,6 +334,16 @@ void WSSClient::handle_message(const char *data, std::size_t size) {
     }
     return;
   }
+  case hybrid::p2p::MESSAGE_TYPE_ERROR: {
+    hybrid::p2p::Error error;
+    if (!error.ParseFromString(envelope.payload()) || error.message().empty()) {
+      fail("invalid error");
+      return;
+    }
+    LOG_INFO("{} error: {}", remote_, error.message());
+    fail(error.message());
+    return;
+  }
   case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
     if (!logged_in_) {
       fail("login required");

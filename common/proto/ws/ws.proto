@@ -19,6 +19,7 @@ enum MessageType {
   MESSAGE_TYPE_HEARTBEAT_ACK = 4;
   // payload 不在 server-core 解码。
   MESSAGE_TYPE_BUSINESS = 5;
+  MESSAGE_TYPE_ERROR = 6;
 }
 
 message Login {
@@ -46,4 +47,8 @@ message Heartbeat {
 
 message HeartbeatAck {
   int64 server_time_ms = 1;
+}
+
+message Error {
+  string message = 1;
 }

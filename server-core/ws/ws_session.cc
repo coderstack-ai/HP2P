@@ -123,7 +123,10 @@ void WSSession::handle_message(const char *data, std::size_t size) {
   const auto client_ms = envelope.time_ms();
   const auto skew_ms = client_ms > now ? client_ms - now : now - client_ms;
   if (skew_ms > kMaxClockSkewMs) {
-    begin_close("timestamp skew");
+    hybrid::p2p::Error error;
+    error.set_message("invalid client time");
+    enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_ERROR, error));
+    begin_close("invalid client time");
     return;
   }
 
