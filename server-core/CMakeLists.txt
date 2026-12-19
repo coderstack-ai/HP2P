@@ -1,10 +1,10 @@
 add_library(server-core STATIC
   server-core-export.cc
-  ws/WSServer.cc
+  ws/ws_server.cc
   ws/client_registry.cc
   ws/ws_listener.cc
   ws/ws_session.cc
-  udp/UDPServer.cc)
+  udp/udp_server.cc)
 
 if(WIN32)
   target_compile_definitions(server-core PRIVATE

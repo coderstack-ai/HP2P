@@ -3,36 +3,28 @@
 #include <utility>
 #include <vector>
 
-void ClientRegistry::set_on_online(ClientCallback callback) {
+void ClientRegistry::SetOnOnline(ClientCallback callback) {
   std::lock_guard<std::mutex> lock(mutex_);
   on_online_ = std::move(callback);
 }
 
-void ClientRegistry::set_on_offline(ClientCallback callback) {
+void ClientRegistry::SetOnOffline(ClientCallback callback) {
   std::lock_guard<std::mutex> lock(mutex_);
   on_offline_ = std::move(callback);
 }
 
-std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::string)> request_close) {
+std::uint64_t ClientRegistry::Add(ClientInfo info, std::function<void(std::string)> request_close) {
   if (info.client_id.empty()) {
     return 0;
   }
 
-  ClientInfo replaced_info;
-  std::function<void(std::string)> replaced_close;
-  bool replaced = false;
   ClientCallback online_callback;
-  ClientCallback offline_callback;
   std::uint64_t token = 0;
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = clients_.find(info.client_id);
-    if (found != clients_.end()) {
-      replaced = true;
-      replaced_info = found->second.info;
-      replaced_close = std::move(found->second.request_close);
-      clients_.erase(found);
+    if (clients_.find(info.client_id) != clients_.end()) {
+      return 0;
     }
 
     token = next_token_++;
@@ -43,27 +35,15 @@ std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::strin
     record.request_close = std::move(request_close);
     clients_.emplace(info.client_id, std::move(record));
     online_callback = on_online_;
-    if (replaced) {
-      offline_callback = on_offline_;
-    }
   }
 
-  if (replaced) {
-    replaced_info.online = false;
-    if (offline_callback) {
-      offline_callback(replaced_info);
-    }
-    if (replaced_close) {
-      replaced_close("replaced by a new connection");
-    }
-  }
   if (online_callback) {
     online_callback(info);
   }
   return token;
 }
 
-void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
+void ClientRegistry::Touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
                            const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
                            std::uint16_t ipv6_port) {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -83,7 +63,7 @@ void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, st
   }
 }
 
-void ClientRegistry::remove(const std::string& client_id, std::uint64_t token) {
+void ClientRegistry::Remove(const std::string& client_id, std::uint64_t token) {
   ClientInfo info;
   ClientCallback offline_callback;
   {
@@ -102,7 +82,7 @@ void ClientRegistry::remove(const std::string& client_id, std::uint64_t token) {
   }
 }
 
-void ClientRegistry::close_all() {
+void ClientRegistry::CloseAll() {
   std::vector<std::function<void(std::string)>> closers;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -118,7 +98,7 @@ void ClientRegistry::close_all() {
   }
 }
 
-std::vector<ClientInfo> ClientRegistry::list() const {
+std::vector<ClientInfo> ClientRegistry::List() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<ClientInfo> result;
   result.reserve(clients_.size());

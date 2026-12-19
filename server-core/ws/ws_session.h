@@ -18,31 +18,31 @@ namespace websocket = beast::websocket;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 
-class WSSession : public std::enable_shared_from_this<WSSession> {
+class WsSession : public std::enable_shared_from_this<WsSession> {
  public:
-  WSSession(tcp::socket&& socket,
+  WsSession(tcp::socket&& socket,
             std::shared_ptr<ClientRegistry> registry,
             int heartbeat_timeout_ms,
             std::string remote_endpoint,
             unsigned short udp_port);
 
-  void run();
-  void request_close(std::string reason);
+  void Run();
+  void RequestClose(std::string reason);
 
  private:
-  void on_run();
-  void on_accept(beast::error_code ec);
-  void do_read();
-  void on_read(beast::error_code ec, std::size_t bytes_transferred);
-  void handle_message(const char* data, std::size_t size);
-  void enqueue(std::string message);
-  void start_write();
-  void on_write(beast::error_code ec, std::size_t bytes_transferred);
-  void begin_close(const std::string& reason);
-  void on_close(beast::error_code ec);
-  void arm_timer();
-  void on_timer(beast::error_code ec);
-  void unregister();
+  void OnRun();
+  void OnAccept(beast::error_code ec);
+  void DoRead();
+  void OnRead(beast::error_code ec, std::size_t bytes_transferred);
+  void HandleMessage(const char* data, std::size_t size);
+  void Enqueue(std::string message);
+  void StartWrite();
+  void OnWrite(beast::error_code ec, std::size_t bytes_transferred);
+  void BeginClose(const std::string& reason);
+  void OnClose(beast::error_code ec);
+  void ArmTimer();
+  void OnTimer(beast::error_code ec);
+  void Unregister();
 
   websocket::stream<beast::tcp_stream> ws_;
   net::steady_timer timer_;

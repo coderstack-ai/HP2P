@@ -9,23 +9,23 @@
 #include <thread>
 
 // 本机有可用 IPv6 地址时，在随机端口上监听。
-class IPV6Server {
+class Ipv6Server {
 public:
-  static IPV6Server& GetInstance();
+  static Ipv6Server& GetInstance();
 
-  IPV6Server(const IPV6Server&) = delete;
-  IPV6Server& operator=(const IPV6Server&) = delete;
+  Ipv6Server(const Ipv6Server&) = delete;
+  Ipv6Server& operator=(const Ipv6Server&) = delete;
 
   // 没有可用地址或已经启动时直接返回。
-  void start();
+  void Start();
 
 private:
-  IPV6Server();
-  ~IPV6Server();
+  Ipv6Server();
+  ~Ipv6Server();
 
-  void stop_worker();
-  void do_accept();
-  void on_accept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket);
+  void StopWorker();
+  void DoAccept();
+  void OnAccept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket);
 
   boost::asio::io_context ioc_;
   boost::asio::ip::tcp::acceptor acceptor_;

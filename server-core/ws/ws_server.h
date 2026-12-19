@@ -15,29 +15,29 @@
 #include <vector>
 
 // WebSocket 服务。客户端用 Protobuf 二进制帧通讯，本类记录谁在线。
-class WSServer {
+class WsServer {
 public:
-  static WSServer &GetInstance();
+  static WsServer &GetInstance();
 
-  WSServer(const WSServer &) = delete;
-  WSServer &operator=(const WSServer &) = delete;
+  WsServer(const WsServer &) = delete;
+  WsServer &operator=(const WsServer &) = delete;
 
   // 已经在监听时直接返回。udp_port 写进登陆应答，供客户端打洞。
-  void start(std::uint16_t port, std::uint16_t udp_port);
+  void Start(std::uint16_t port, std::uint16_t udp_port);
 
   // 业务消息的原始 payload。由业务层解码。
-  void set_business_handler(std::function<void(const std::string& client_id, const std::string& payload)> handler);
-  void deliver_business(const std::string& client_id, const std::string& payload);
+  void SetBusinessHandler(std::function<void(const std::string& client_id, const std::string& payload)> handler);
+  void DeliverBusiness(const std::string& client_id, const std::string& payload);
 
 private:
-  WSServer() = default;
-  ~WSServer();
+  WsServer() = default;
+  ~WsServer();
 
-  void listen(std::uint16_t port, std::uint16_t udp_port);
+  void Listen(std::uint16_t port, std::uint16_t udp_port);
 
   boost::asio::io_context ioc_;
   std::shared_ptr<ClientRegistry> registry_ = std::make_shared<ClientRegistry>();
-  std::shared_ptr<WSListener> listener_;
+  std::shared_ptr<WsListener> listener_;
   std::vector<std::thread> workers_;
   bool running_ = false;
   std::string address_ = "127.0.0.1";

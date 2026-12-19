@@ -1,6 +1,14 @@
 #ifndef HYBRID_CLIENT_CORE_MUL_H_
 #define HYBRID_CLIENT_CORE_MUL_H_
 
+#include <string>
+#include <vector>
+
+struct MulUser {
+  std::string client_id;
+  std::string display_name;
+};
+
 // 启动局域网 IPv4 组播的发送和接收。
 class Mul {
 public:
@@ -10,11 +18,17 @@ public:
   Mul& operator=(const Mul&) = delete;
 
   // 已经启动时直接返回。
-  void start();
+  void Start(const std::string& client_id, const std::string& display_name);
+  std::vector<MulUser> GetUsers();
 
 private:
   Mul() = default;
   ~Mul() = default;
+
+  std::string group_ = "239.255.0.1";
+  unsigned short port_ = 9112;
+  std::string client_id_;
+  std::string display_name_;
 };
 
 #endif

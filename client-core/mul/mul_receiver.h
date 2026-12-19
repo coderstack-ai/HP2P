@@ -8,11 +8,18 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
+
+struct MulClient {
+  std::string client_id;
+  std::string display_name;
+  std::int64_t seen_at_ms = 0;
+};
 
 // IPv4 局域网组播接收。
 class MulReceiver {
@@ -23,17 +30,25 @@ public:
   MulReceiver& operator=(const MulReceiver&) = delete;
 
   // group 必须是 IPv4 组播地址。已经启动时直接返回。
-  // 回调给出发送方的 ip:port 和原始数据，只在回调期间有效。
-  void start(const std::string& group, unsigned short port,
-             std::function<void(const std::string& from, const std::string& payload)> handler);
+  void Start(const std::string& group, unsigned short port, const std::string& client_id);
+  std::vector<MulClient> GetUsers();
 
 private:
   MulReceiver();
   ~MulReceiver();
 
-  void stop_worker();
-  void do_receive();
-  void on_receive(const boost::system::error_code& ec, std::size_t bytes);
+  void StopWorker();
+  void DoReceive();
+  void OnReceive(const boost::system::error_code& ec, std::size_t bytes);
+  void FailStart(const char* what, const boost::system::error_code& ec);
+  void HandlePayload(const std::string& payload);
+  void ExpireUsers(std::int64_t now_ms);
+  std::int64_t NowMs() const;
+  bool IsClientId(const std::string& id) const;
+
+  std::string packet_header_ = "HP2P";
+  std::int64_t lan_expire_ms_ = 90000;
+  std::string client_id_;
 
   boost::asio::io_context ioc_;
   std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
@@ -42,8 +57,8 @@ private:
   std::array<char, 2048> buffer_{};
   std::thread worker_;
 
-  std::mutex handler_mu_;
-  std::function<void(const std::string&, const std::string&)> handler_;
+  std::mutex mu_;
+  std::map<std::string, MulClient> users_;
 
   std::atomic<bool> running_{false};
   bool closing_ = false;

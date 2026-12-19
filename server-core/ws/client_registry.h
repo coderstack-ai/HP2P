@@ -28,18 +28,18 @@ using ClientCallback = std::function<void(const ClientInfo&)>;
 
 class ClientRegistry {
  public:
-  void set_on_online(ClientCallback callback);
-  void set_on_offline(ClientCallback callback);
+  void SetOnOnline(ClientCallback callback);
+  void SetOnOffline(ClientCallback callback);
 
-  // 同名客户端会顶掉旧连接。失败时返回 0。
-  std::uint64_t add(ClientInfo info, std::function<void(std::string)> request_close);
-  void touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
+  // 同一 client_id 已经在线时拒绝登记。失败时返回 0。
+  std::uint64_t Add(ClientInfo info, std::function<void(std::string)> request_close);
+  void Touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
              const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
              std::uint16_t ipv6_port);
-  void remove(const std::string& client_id, std::uint64_t token);
-  void close_all();
+  void Remove(const std::string& client_id, std::uint64_t token);
+  void CloseAll();
 
-  std::vector<ClientInfo> list() const;
+  std::vector<ClientInfo> List() const;
 
  private:
   struct Record {

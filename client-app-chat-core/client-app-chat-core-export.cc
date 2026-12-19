@@ -1,0 +1,61 @@
+#include "client-app-chat-core-export.h"
+
+#include "src/chat_core.h"
+
+extern "C" int ChatCoreInit(void) { return ChatCore::GetInstance().Init(); }
+
+extern "C" void ChatCoreShutdown(void) { ChatCore::GetInstance().Shutdown(); }
+
+extern "C" int ChatCoreGetServers(ChatServer* items, int capacity, int* total) {
+  return ChatCore::GetInstance().GetServers(items, capacity, total);
+}
+
+extern "C" int ChatCoreGetUsernames(ChatUsername* items, int capacity, int* total) {
+  return ChatCore::GetInstance().GetUsernames(items, capacity, total);
+}
+
+extern "C" int ChatCoreLogin(const char* connect_host, const char* server_name,
+                             const char* client_id, const char* display_name) {
+  return ChatCore::GetInstance().Login(connect_host, server_name, client_id, display_name);
+}
+
+extern "C" int ChatCoreGetDisplayName(char* buffer, int capacity) {
+  return ChatCore::GetInstance().GetDisplayName(buffer, capacity);
+}
+
+extern "C" int ChatCoreSetDisplayName(const char* display_name) {
+  return ChatCore::GetInstance().SetDisplayName(display_name);
+}
+
+extern "C" int ChatCoreGetLogPath(char* buffer, int capacity) {
+  return ChatCore::GetInstance().GetLogPath(buffer, capacity);
+}
+
+extern "C" int ChatCoreAddFriend(const char* friend_id, const char* display_name) {
+  return ChatCore::GetInstance().AddFriend(friend_id, display_name);
+}
+
+extern "C" int ChatCoreGetFriends(ChatFriend* items, int capacity, int* total) {
+  return ChatCore::GetInstance().GetFriends(items, capacity, total);
+}
+
+extern "C" int ChatCoreGetLanUsers(ChatLanUser* items, int capacity, int* total) {
+  return ChatCore::GetInstance().GetLanUsers(items, capacity, total);
+}
+
+extern "C" int ChatCoreGetConversations(ChatConversation* items, int capacity, int* total) {
+  return ChatCore::GetInstance().GetConversations(items, capacity, total);
+}
+
+extern "C" int ChatCoreSendMessage(const char* peer_id, const char* body) {
+  return ChatCore::GetInstance().SendChatMessage(peer_id, body);
+}
+
+extern "C" int ChatCoreGetMessages(const char* peer_id, ChatMessage* items, int capacity,
+                                   int* total) {
+  return ChatCore::GetInstance().GetMessages(peer_id, items, capacity, total);
+}
+
+extern "C" int ChatCoreLastError(char* buffer, int capacity) {
+  return ChatCore::GetInstance().LastError(buffer, capacity);
+}

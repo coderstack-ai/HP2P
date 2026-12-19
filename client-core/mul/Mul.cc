@@ -1,21 +1,24 @@
-#include "Mul.h"
+#include "mul.h"
 
-#include "MulReceiver.h"
-#include "MulSender.h"
-
-namespace {
-
-constexpr const char* kGroup = "239.255.0.1";
-constexpr unsigned short kPort = 9112;
-
-} // namespace
+#include "mul_receiver.h"
+#include "mul_sender.h"
 
 Mul& Mul::GetInstance() {
   static Mul instance;
   return instance;
 }
 
-void Mul::start() {
-  MulReceiver::GetInstance().start(kGroup, kPort, nullptr);
-  MulSender::GetInstance().start(kGroup, kPort);
+void Mul::Start(const std::string& client_id, const std::string& display_name) {
+  client_id_ = client_id;
+  display_name_ = display_name;
+  MulReceiver::GetInstance().Start(group_, port_, client_id);
+  MulSender::GetInstance().Start(group_, port_, client_id, display_name);
+}
+
+std::vector<MulUser> Mul::GetUsers() {
+  std::vector<MulUser> users;
+  for (const auto& client : MulReceiver::GetInstance().GetUsers()) {
+    users.push_back(MulUser{client.client_id, client.display_name});
+  }
+  return users;
 }

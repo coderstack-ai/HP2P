@@ -1,11 +1,11 @@
 add_library(client-core STATIC
   client-core-export.cc
-  wss/WSSClient.cc
-  udp/UDPClient.cc
-  mul/Mul.cc
-  mul/MulSender.cc
-  mul/MulReceiver.cc
-  ipv6/IPV6Server.cc)
+  wss/wss_client.cc
+  udp/udp_client.cc
+  mul/mul.cc
+  mul/mul_sender.cc
+  mul/mul_receiver.cc
+  ipv6/ipv6_server.cc)
 
 if(WIN32)
   target_compile_definitions(client-core PRIVATE

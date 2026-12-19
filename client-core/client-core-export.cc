@@ -1,15 +1,28 @@
 #include "client-core-export.h"
 
-#include "IPV6Server.h"
-#include "Mul.h"
-#include "UDPClient.h"
-#include "WSSClient.h"
+#include "ipv6_server.h"
+#include "mul.h"
+#include "udp_client.h"
+#include "wss_client.h"
 #include "logger.h"
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
-extern "C" int ClientCoreCreate(const char* connect_host, const char* server_name, std::uint16_t port,
+namespace {
+
+void CopyField(char* dest, std::size_t capacity, const std::string& src) {
+  const std::size_t copy = src.size() < capacity - 1 ? src.size() : capacity - 1;
+  if (copy > 0) {
+    std::memcpy(dest, src.data(), copy);
+  }
+  dest[copy] = '\0';
+}
+
+}  // namespace
+
+extern "C" int ClientCoreCreate(const char* connect_host, const char* server_name,
                                 const char* client_id, const char* display_name, ClientCoreBusinessFn fn,
                                 void* user) {
   try {
@@ -17,19 +30,41 @@ extern "C" int ClientCoreCreate(const char* connect_host, const char* server_nam
       throw std::runtime_error("missing host or client id");
     }
     if (!fn) {
-      WSSClient::GetInstance().set_business_handler(nullptr);
+      WssClient::GetInstance().SetBusinessHandler(nullptr);
     } else {
-      WSSClient::GetInstance().set_business_handler(
+      WssClient::GetInstance().SetBusinessHandler(
           [fn, user](const std::string& payload) {
             fn(reinterpret_cast<const std::uint8_t*>(payload.data()),
                static_cast<std::uint32_t>(payload.size()), user);
           });
     }
-    IPV6Server::GetInstance().start();
-    Mul::GetInstance().start();
-    UDPClient::GetInstance().start(connect_host);
+    Ipv6Server::GetInstance().Start();
+    Mul::GetInstance().Start(client_id, display_name ? display_name : "");
+    UdpClient::GetInstance().Start(connect_host);
     const char* name = (server_name && server_name[0] != '\0') ? server_name : connect_host;
-    WSSClient::GetInstance().start(connect_host, name, port, client_id, display_name ? display_name : "");
+    WssClient::GetInstance().Start(connect_host, name, client_id, display_name ? display_name : "");
+  } catch (const std::exception& ex) {
+    LOG_ERROR("{}", ex.what());
+    return 1;
+  }
+  return 0;
+}
+
+extern "C" int ClientCoreGetLanUsers(ClientLanUser* items, int capacity, int* total) {
+  try {
+    if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+      throw std::runtime_error("invalid lan user buffer");
+    }
+    const auto users = Mul::GetInstance().GetUsers();
+    int count = 0;
+    for (const auto& user : users) {
+      if (items != nullptr && count < capacity) {
+        CopyField(items[count].client_id, sizeof(items[count].client_id), user.client_id);
+        CopyField(items[count].display_name, sizeof(items[count].display_name), user.display_name);
+      }
+      ++count;
+    }
+    *total = count;
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
     return 1;
@@ -44,7 +79,7 @@ extern "C" int ClientCoreSend(const std::uint8_t* data, std::uint32_t size) {
     }
     const std::string payload(size == 0 ? std::string()
                                         : std::string(reinterpret_cast<const char*>(data), size));
-    WSSClient::GetInstance().send_business(payload);
+    WssClient::GetInstance().SendBusiness(payload);
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
     return 1;

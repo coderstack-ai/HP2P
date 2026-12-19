@@ -5,20 +5,20 @@
 
 #include <memory>
 
-class WSListener : public std::enable_shared_from_this<WSListener> {
+class WsListener : public std::enable_shared_from_this<WsListener> {
  public:
-  WSListener(net::io_context& ioc,
+  WsListener(net::io_context& ioc,
            tcp::endpoint endpoint,
            std::shared_ptr<ClientRegistry> registry,
            int heartbeat_timeout_ms,
            unsigned short udp_port);
 
-  void run();
-  void close();
+  void Run();
+  void Close();
 
  private:
-  void do_accept();
-  void on_accept(beast::error_code ec, tcp::socket socket);
+  void DoAccept();
+  void OnAccept(beast::error_code ec, tcp::socket socket);
 
   net::io_context& ioc_;
   tcp::acceptor acceptor_;

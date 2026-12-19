@@ -1,6 +1,6 @@
-#include "WSSClient.h"
+#include "wss_client.h"
 
-#include "UDPClient.h"
+#include "udp_client.h"
 #include "codec.h"
 #include "logger.h"
 
@@ -19,7 +19,7 @@ constexpr std::size_t kMaxIdBytes = 128;
 constexpr auto kConnectTimeout = std::chrono::seconds(35);
 constexpr auto kHeartbeatInterval = std::chrono::seconds(30);
 
-std::int64_t now_ms() {
+std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
@@ -27,21 +27,21 @@ std::int64_t now_ms() {
 
 } // namespace
 
-WSSClient &WSSClient::GetInstance() {
-  static WSSClient instance;
+WssClient &WssClient::GetInstance() {
+  static WssClient instance;
   return instance;
 }
 
-WSSClient::WSSClient()
+WssClient::WssClient()
     : ssl_ctx_(ssl::context::tls_client), resolver_(ioc_), ws_(ioc_, ssl_ctx_),
       timer_(ioc_) {
   ssl_ctx_.set_default_verify_paths();
   ssl_ctx_.set_verify_mode(ssl::verify_peer);
 }
 
-WSSClient::~WSSClient() { stop_worker(); }
+WssClient::~WssClient() { StopWorker(); }
 
-void WSSClient::stop_worker() {
+void WssClient::StopWorker() {
   ioc_.stop();
   beast::error_code ec;
   auto &socket = beast::get_lowest_layer(ws_).socket();
@@ -53,25 +53,25 @@ void WSSClient::stop_worker() {
   }
 }
 
-void WSSClient::set_public_address(const std::string& ip, unsigned short port) {
+void WssClient::SetPublicAddress(const std::string& ip, unsigned short port) {
   std::lock_guard<std::mutex> lock(public_mu_);
   public_ip_ = ip;
   public_port_ = port;
 }
 
-void WSSClient::set_ipv6_info(const std::string& address, unsigned short port) {
+void WssClient::SetIpv6Info(const std::string& address, unsigned short port) {
   std::lock_guard<std::mutex> lock(ipv6_mu_);
   ipv6_address_ = address;
   ipv6_port_ = port;
 }
 
-void WSSClient::set_business_handler(
+void WssClient::SetBusinessHandler(
     std::function<void(const std::string &payload)> handler) {
   std::lock_guard<std::mutex> lock(business_mu_);
   business_handler_ = std::move(handler);
 }
 
-void WSSClient::deliver_business(const std::string &payload) {
+void WssClient::DeliverBusiness(const std::string &payload) {
   std::function<void(const std::string &)> handler;
   {
     std::lock_guard<std::mutex> lock(business_mu_);
@@ -82,7 +82,7 @@ void WSSClient::deliver_business(const std::string &payload) {
   }
 }
 
-void WSSClient::send_business(std::string payload) {
+void WssClient::SendBusiness(std::string payload) {
   if (!running_.load()) {
     throw std::runtime_error("not connected");
   }
@@ -94,16 +94,16 @@ void WSSClient::send_business(std::string payload) {
       return;
     }
     const auto bytes =
-        encode_payload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
+        EncodePayload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
     if (bytes.empty()) {
       LOG_INFO("{} write: encode business failed", remote_);
       return;
     }
-    enqueue(bytes);
+    Enqueue(bytes);
   });
 }
 
-void WSSClient::complete_login(bool ok, std::string error) {
+void WssClient::CompleteLogin(bool ok, std::string error) {
   std::lock_guard<std::mutex> lock(login_mu_);
   if (login_finished_) {
     return;
@@ -117,7 +117,7 @@ void WSSClient::complete_login(bool ok, std::string error) {
   login_cv_.notify_one();
 }
 
-void WSSClient::fail(const std::string &reason) {
+void WssClient::Fail(const std::string &reason) {
   if (!closing_) {
     closing_ = true;
     timer_.cancel();
@@ -132,11 +132,11 @@ void WSSClient::fail(const std::string &reason) {
       socket.close(ec);
     }
   }
-  complete_login(false, reason.empty() ? "connection closed" : reason);
+  CompleteLogin(false, reason.empty() ? "connection closed" : reason);
 }
 
-void WSSClient::start(const std::string &connect_host,
-                   const std::string &server_name, std::uint16_t port,
+void WssClient::Start(const std::string &connect_host,
+                   const std::string &server_name,
                    const std::string &client_id,
                    const std::string &display_name) {
   if (running_.load()) {
@@ -149,7 +149,6 @@ void WSSClient::start(const std::string &connect_host,
 
   connect_host_ = connect_host;
   server_name_ = server_name;
-  port_ = port;
   client_id_ = client_id;
   display_name_ = display_name;
   remote_.clear();
@@ -166,7 +165,7 @@ void WSSClient::start(const std::string &connect_host,
   }
 
   ioc_.restart();
-  do_resolve();
+  DoResolve();
   worker_ = std::thread([this] { ioc_.run(); });
 
   bool ok = false;
@@ -181,38 +180,38 @@ void WSSClient::start(const std::string &connect_host,
     }
   }
   if (!ok || !running_.load()) {
-    stop_worker();
+    StopWorker();
     throw std::runtime_error(error);
   }
 }
 
-void WSSClient::do_resolve() {
+void WssClient::DoResolve() {
   resolver_.async_resolve(connect_host_, std::to_string(port_),
-                          beast::bind_front_handler(&WSSClient::on_resolve, this));
+                          beast::bind_front_handler(&WssClient::OnResolve, this));
 }
 
-void WSSClient::on_resolve(beast::error_code ec,
+void WssClient::OnResolve(beast::error_code ec,
                         tcp::resolver::results_type results) {
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
   beast::get_lowest_layer(ws_).async_connect(
-      results, beast::bind_front_handler(&WSSClient::on_connect, this));
+      results, beast::bind_front_handler(&WssClient::OnConnect, this));
 }
 
-void WSSClient::on_connect(beast::error_code ec,
+void WssClient::OnConnect(beast::error_code ec,
                         tcp::resolver::results_type::endpoint_type endpoint) {
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
   remote_ =
       endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
   if (!SSL_set_tlsext_host_name(ws_.next_layer().native_handle(),
                                 server_name_.c_str())) {
-    fail("sni failed");
+    Fail("sni failed");
     return;
   }
   ws_.next_layer().set_verify_callback(
@@ -220,12 +219,12 @@ void WSSClient::on_connect(beast::error_code ec,
   beast::get_lowest_layer(ws_).expires_after(std::chrono::seconds(30));
   ws_.next_layer().async_handshake(
       ssl::stream_base::client,
-      beast::bind_front_handler(&WSSClient::on_ssl_handshake, this));
+      beast::bind_front_handler(&WssClient::OnSslHandshake, this));
 }
 
-void WSSClient::on_ssl_handshake(beast::error_code ec) {
+void WssClient::OnSslHandshake(beast::error_code ec) {
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
   beast::get_lowest_layer(ws_).expires_never();
@@ -238,32 +237,32 @@ void WSSClient::on_ssl_handshake(beast::error_code ec) {
   ws_.read_message_max(kMaxMessageBytes);
 
   ws_.async_handshake(server_name_, "/ws",
-                      beast::bind_front_handler(&WSSClient::on_handshake, this));
+                      beast::bind_front_handler(&WssClient::OnHandshake, this));
 }
 
-void WSSClient::on_handshake(beast::error_code ec) {
+void WssClient::OnHandshake(beast::error_code ec) {
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
 
   hybrid::p2p::Login login;
   login.set_client_id(client_id_);
   login.set_display_name(display_name_);
-  const auto bytes = encode_message(hybrid::p2p::MESSAGE_TYPE_LOGIN, login);
+  const auto bytes = EncodeMessage(hybrid::p2p::MESSAGE_TYPE_LOGIN, login);
   if (bytes.empty()) {
-    fail("encode login failed");
+    Fail("encode login failed");
     return;
   }
-  enqueue(bytes);
-  do_read();
+  Enqueue(bytes);
+  DoRead();
 }
 
-void WSSClient::do_read() {
-  ws_.async_read(buffer_, beast::bind_front_handler(&WSSClient::on_read, this));
+void WssClient::DoRead() {
+  ws_.async_read(buffer_, beast::bind_front_handler(&WssClient::OnRead, this));
 }
 
-void WSSClient::on_read(beast::error_code ec, std::size_t) {
+void WssClient::OnRead(beast::error_code ec, std::size_t) {
   if (closing_) {
     return;
   }
@@ -271,65 +270,65 @@ void WSSClient::on_read(beast::error_code ec, std::size_t) {
     if (ec != websocket::error::closed && ec != net::error::operation_aborted) {
       LOG_INFO("{} read: {}", remote_, ec.message());
     }
-    fail("connection closed");
+    Fail("connection closed");
     return;
   }
   if (ws_.got_text()) {
-    fail("binary frames only");
+    Fail("binary frames only");
     return;
   }
 
   const auto data = buffer_.data();
-  handle_message(static_cast<const char *>(data.data()), data.size());
+  HandleMessage(static_cast<const char *>(data.data()), data.size());
   buffer_.consume(buffer_.size());
   if (!closing_) {
-    do_read();
+    DoRead();
   }
 }
 
-void WSSClient::handle_message(const char *data, std::size_t size) {
+void WssClient::HandleMessage(const char *data, std::size_t size) {
   if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    fail("message too large");
+    Fail("message too large");
     return;
   }
 
   hybrid::p2p::Envelope envelope;
   if (!envelope.ParseFromArray(data, static_cast<int>(size))) {
-    fail("invalid protobuf");
+    Fail("invalid protobuf");
     return;
   }
 
   switch (envelope.type()) {
   case hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK: {
     if (logged_in_) {
-      fail("duplicate login ack");
+      Fail("duplicate login ack");
       return;
     }
     hybrid::p2p::LoginAck ack;
     if (!ack.ParseFromString(envelope.payload()) || !ack.accepted()) {
-      fail(ack.message().empty() ? "login rejected" : ack.message());
+      Fail(ack.message().empty() ? "login rejected" : ack.message());
       return;
     }
     const auto udp_port = ack.udp_port();
     if (udp_port == 0 || udp_port > 65535) {
-      fail("missing udp port");
+      Fail("missing udp port");
       return;
     }
-    UDPClient::GetInstance().set_port(static_cast<unsigned short>(udp_port));
+    UdpClient::GetInstance().SetPort(static_cast<unsigned short>(udp_port));
     logged_in_ = true;
     LOG_INFO("{} login: {}", remote_, client_id_);
-    arm_heartbeat();
-    complete_login(true, {});
+    ArmHeartbeat();
+    CompleteLogin(true, {});
     return;
   }
   case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK: {
     if (!logged_in_) {
-      fail("login required");
+      Fail("login required");
       return;
     }
     hybrid::p2p::HeartbeatAck ack;
     if (!ack.ParseFromString(envelope.payload())) {
-      fail("invalid heartbeat ack");
+      Fail("invalid heartbeat ack");
       return;
     }
     return;
@@ -337,67 +336,67 @@ void WSSClient::handle_message(const char *data, std::size_t size) {
   case hybrid::p2p::MESSAGE_TYPE_ERROR: {
     hybrid::p2p::Error error;
     if (!error.ParseFromString(envelope.payload()) || error.message().empty()) {
-      fail("invalid error");
+      Fail("invalid error");
       return;
     }
     LOG_INFO("{} error: {}", remote_, error.message());
-    fail(error.message());
+    Fail(error.message());
     return;
   }
   case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
     if (!logged_in_) {
-      fail("login required");
+      Fail("login required");
       return;
     }
-    deliver_business(envelope.payload());
+    DeliverBusiness(envelope.payload());
     return;
   }
   default:
-    fail("unsupported message");
+    Fail("unsupported message");
     return;
   }
 }
 
-void WSSClient::enqueue(std::string message) {
+void WssClient::Enqueue(std::string message) {
   queue_.push_back(std::move(message));
   if (!writing_) {
-    start_write();
+    StartWrite();
   }
 }
 
-void WSSClient::start_write() {
+void WssClient::StartWrite() {
   writing_ = true;
   ws_.binary(true);
   ws_.async_write(net::buffer(queue_.front()),
-                  beast::bind_front_handler(&WSSClient::on_write, this));
+                  beast::bind_front_handler(&WssClient::OnWrite, this));
 }
 
-void WSSClient::on_write(beast::error_code ec, std::size_t) {
+void WssClient::OnWrite(beast::error_code ec, std::size_t) {
   if (ec) {
     if (ec != net::error::operation_aborted) {
       LOG_INFO("{} write: {}", remote_, ec.message());
-      fail("write failed");
+      Fail("write failed");
     }
     return;
   }
 
   queue_.pop_front();
   if (!queue_.empty()) {
-    start_write();
+    StartWrite();
     return;
   }
   writing_ = false;
 }
 
-void WSSClient::arm_heartbeat() {
+void WssClient::ArmHeartbeat() {
   if (closing_) {
     return;
   }
   timer_.expires_after(kHeartbeatInterval);
-  timer_.async_wait(beast::bind_front_handler(&WSSClient::on_heartbeat, this));
+  timer_.async_wait(beast::bind_front_handler(&WssClient::OnHeartbeat, this));
 }
 
-void WSSClient::on_heartbeat(beast::error_code ec) {
+void WssClient::OnHeartbeat(beast::error_code ec) {
   if (ec || closing_ || !logged_in_) {
     return;
   }
@@ -416,18 +415,18 @@ void WSSClient::on_heartbeat(beast::error_code ec) {
     ipv6_port = ipv6_port_;
   }
   hybrid::p2p::Heartbeat heartbeat;
-  heartbeat.set_client_time_ms(now_ms());
+  heartbeat.set_client_time_ms(NowMs());
   heartbeat.set_public_ip(public_ip);
   heartbeat.set_public_port(public_port);
   heartbeat.set_ipv6(ipv6_address);
   heartbeat.set_ipv6_port(ipv6_port);
   const auto bytes =
-      encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
+      EncodeMessage(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT, heartbeat);
   if (bytes.empty()) {
-    fail("encode heartbeat failed");
+    Fail("encode heartbeat failed");
     return;
   }
   LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, public_ip, public_port, ipv6_address, ipv6_port);
-  enqueue(bytes);
-  arm_heartbeat();
+  Enqueue(bytes);
+  ArmHeartbeat();
 }

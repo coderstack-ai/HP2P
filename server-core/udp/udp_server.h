@@ -9,23 +9,23 @@
 #include <thread>
 
 // 监听 UDP。收到心跳后，把该客户端的公网地址回给它。
-class UDPServer {
+class UdpServer {
 public:
-  static UDPServer& GetInstance();
+  static UdpServer& GetInstance();
 
-  UDPServer(const UDPServer&) = delete;
-  UDPServer& operator=(const UDPServer&) = delete;
+  UdpServer(const UdpServer&) = delete;
+  UdpServer& operator=(const UdpServer&) = delete;
 
   // 已经在监听时直接返回。
-  void start(unsigned short port);
-  unsigned short port() const { return port_; }
+  void Start(unsigned short port);
+  unsigned short Port() const { return port_; }
 
 private:
-  UDPServer();
-  ~UDPServer();
+  UdpServer();
+  ~UdpServer();
 
-  void do_receive();
-  void on_receive(const boost::system::error_code& ec, std::size_t bytes);
+  void DoReceive();
+  void OnReceive(const boost::system::error_code& ec, std::size_t bytes);
 
   boost::asio::io_context ioc_;
   boost::asio::ip::udp::socket socket_;

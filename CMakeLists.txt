@@ -59,19 +59,18 @@ message(STATUS "  系统: ${HYBRID_OS}")
 message(STATUS "  架构: ${HYBRID_ARCH}")
 message(STATUS "  位数: ${HYBRID_BITS}")
 
-# 可执行文件生成到源码树的 install 目录。项目库是静态库，打进可执行文件。
+# 可执行文件、动态库和静态库都生成到源码树的 install 目录。
 # 多配置生成器默认会再套一层 Release/Debug，这里按配置写死，避免多出这一层。
 set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
 foreach(_hybrid_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
   set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
+  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
 endforeach()
 unset(_hybrid_cfg)
-
-set(HYBRID_OUTPUT_DIR "${CMAKE_BINARY_DIR}/${HYBRID_PLATFORM}")
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${HYBRID_OUTPUT_DIR}/lib")
 
 if(MSVC)
   # /bigobj：Boost.Beast 等重模板翻译单元会超过 COFF 的 65535 节上限（C1128）。
@@ -97,4 +96,7 @@ add_subdirectory(common)
 add_subdirectory(server-core)
 add_subdirectory(server-app-chat)
 add_subdirectory(client-core)
-add_subdirectory(client-app-chat)
+add_subdirectory(client-app-chat-core)
+if(WIN32)
+  add_subdirectory(client-app-chat-win)
+endif()

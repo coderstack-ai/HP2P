@@ -1,6 +1,6 @@
-#include "UDPClient.h"
+#include "udp_client.h"
 
-#include "WSSClient.h"
+#include "wss_client.h"
 #include "logger.h"
 #include "udp/udp.pb.h"
 
@@ -14,17 +14,17 @@ namespace {
 
 constexpr auto kHeartbeatInterval = std::chrono::seconds(10);
 
-std::int64_t now_ms() {
+std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
 }
 
 template <typename Message>
-std::string encode_datagram(hybrid::udp::DatagramType type, const Message& message) {
+std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message& message) {
   hybrid::udp::Datagram datagram;
   datagram.set_type(type);
-  datagram.set_time_ms(now_ms());
+  datagram.set_time_ms(NowMs());
   if (!message.SerializeToString(datagram.mutable_payload())) {
     return {};
   }
@@ -37,16 +37,16 @@ std::string encode_datagram(hybrid::udp::DatagramType type, const Message& messa
 
 } // namespace
 
-UDPClient& UDPClient::GetInstance() {
-  static UDPClient instance;
+UdpClient& UdpClient::GetInstance() {
+  static UdpClient instance;
   return instance;
 }
 
-UDPClient::UDPClient() : resolver_(ioc_), socket_(ioc_), timer_(ioc_) {}
+UdpClient::UdpClient() : resolver_(ioc_), socket_(ioc_), timer_(ioc_) {}
 
-UDPClient::~UDPClient() { stop_worker(); }
+UdpClient::~UdpClient() { StopWorker(); }
 
-void UDPClient::stop_worker() {
+void UdpClient::StopWorker() {
   closing_ = true;
   work_.reset();
   ioc_.stop();
@@ -61,7 +61,7 @@ void UDPClient::stop_worker() {
   running_.store(false);
 }
 
-void UDPClient::fail(const std::string& reason) {
+void UdpClient::Fail(const std::string& reason) {
   if (!closing_) {
     closing_ = true;
     timer_.cancel();
@@ -75,7 +75,7 @@ void UDPClient::fail(const std::string& reason) {
   }
 }
 
-void UDPClient::start(const std::string& host) {
+void UdpClient::Start(const std::string& host) {
   if (running_.exchange(true)) {
     return;
   }
@@ -95,7 +95,7 @@ void UDPClient::start(const std::string& host) {
   worker_ = std::thread([this] { ioc_.run(); });
 }
 
-void UDPClient::set_port(unsigned short port) {
+void UdpClient::SetPort(unsigned short port) {
   if (port == 0 || !running_.load()) {
     return;
   }
@@ -104,30 +104,30 @@ void UDPClient::set_port(unsigned short port) {
       return;
     }
     port_ = port;
-    do_resolve();
+    DoResolve();
   });
 }
 
-void UDPClient::do_resolve() {
+void UdpClient::DoResolve() {
   resolver_.async_resolve(
       host_, std::to_string(port_),
       [this](const boost::system::error_code& ec, boost::asio::ip::udp::resolver::results_type results) {
-        on_resolve(ec, std::move(results));
+        OnResolve(ec, std::move(results));
       });
 }
 
-void UDPClient::on_resolve(const boost::system::error_code& ec,
+void UdpClient::OnResolve(const boost::system::error_code& ec,
                            boost::asio::ip::udp::resolver::results_type results) {
   if (closing_) {
     return;
   }
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
   const auto it = results.begin();
   if (it == results.end()) {
-    fail("udp resolve failed");
+    Fail("udp resolve failed");
     return;
   }
 
@@ -136,42 +136,42 @@ void UDPClient::on_resolve(const boost::system::error_code& ec,
   boost::system::error_code open_ec;
   socket_.open(endpoint.protocol(), open_ec);
   if (open_ec) {
-    fail(open_ec.message());
+    Fail(open_ec.message());
     return;
   }
-  socket_.async_connect(endpoint, [this](const boost::system::error_code& connect_ec) { on_connect(connect_ec); });
+  socket_.async_connect(endpoint, [this](const boost::system::error_code& connect_ec) { OnConnect(connect_ec); });
 }
 
-void UDPClient::on_connect(const boost::system::error_code& ec) {
+void UdpClient::OnConnect(const boost::system::error_code& ec) {
   if (closing_) {
     return;
   }
   if (ec) {
-    fail(ec.message());
+    Fail(ec.message());
     return;
   }
-  do_receive();
-  send_heartbeat();
+  DoReceive();
+  SendHeartbeat();
 }
 
-void UDPClient::send_heartbeat() {
+void UdpClient::SendHeartbeat() {
   if (closing_ || writing_) {
     return;
   }
   hybrid::udp::Heartbeat heartbeat;
-  heartbeat.set_client_time_ms(now_ms());
-  outbound_ = encode_datagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT, heartbeat);
+  heartbeat.set_client_time_ms(NowMs());
+  outbound_ = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT, heartbeat);
   if (outbound_.empty()) {
     LOG_INFO("{} udp: encode heartbeat failed", remote_.empty() ? host_ : remote_);
-    arm_timer();
+    ArmTimer();
     return;
   }
   writing_ = true;
   socket_.async_send(boost::asio::buffer(outbound_),
-                     [this](const boost::system::error_code& ec, std::size_t) { on_send(ec); });
+                     [this](const boost::system::error_code& ec, std::size_t) { OnSend(ec); });
 }
 
-void UDPClient::on_send(const boost::system::error_code& ec) {
+void UdpClient::OnSend(const boost::system::error_code& ec) {
   writing_ = false;
   if (closing_) {
     return;
@@ -181,40 +181,40 @@ void UDPClient::on_send(const boost::system::error_code& ec) {
     return;
   }
   LOG_INFO("{} heartbeat", remote_);
-  arm_timer();
+  ArmTimer();
 }
 
-void UDPClient::arm_timer() {
+void UdpClient::ArmTimer() {
   if (closing_) {
     return;
   }
   timer_.expires_after(kHeartbeatInterval);
-  timer_.async_wait([this](const boost::system::error_code& ec) { on_timer(ec); });
+  timer_.async_wait([this](const boost::system::error_code& ec) { OnTimer(ec); });
 }
 
-void UDPClient::on_timer(const boost::system::error_code& ec) {
+void UdpClient::OnTimer(const boost::system::error_code& ec) {
   if (ec || closing_) {
     return;
   }
-  send_heartbeat();
+  SendHeartbeat();
 }
 
-void UDPClient::do_receive() {
+void UdpClient::DoReceive() {
   if (closing_) {
     return;
   }
   socket_.async_receive(boost::asio::buffer(inbound_),
-                        [this](const boost::system::error_code& ec, std::size_t bytes) { on_receive(ec, bytes); });
+                        [this](const boost::system::error_code& ec, std::size_t bytes) { OnReceive(ec, bytes); });
 }
 
-void UDPClient::on_receive(const boost::system::error_code& ec, std::size_t bytes) {
+void UdpClient::OnReceive(const boost::system::error_code& ec, std::size_t bytes) {
   if (closing_) {
     return;
   }
   if (ec) {
     if (ec != boost::asio::error::operation_aborted) {
       LOG_INFO("{} udp: {}", remote_, ec.message());
-      do_receive();
+      DoReceive();
     }
     return;
   }
@@ -227,8 +227,8 @@ void UDPClient::on_receive(const boost::system::error_code& ec, std::size_t byte
       ack.ParseFromString(datagram.payload()) && !ack.public_ip().empty() && ack.public_port() > 0 &&
       ack.public_port() <= 65535) {
     LOG_INFO("{} mapped {}:{}", remote_, ack.public_ip(), ack.public_port());
-    WSSClient::GetInstance().set_public_address(ack.public_ip(),
+    WssClient::GetInstance().SetPublicAddress(ack.public_ip(),
                                                 static_cast<unsigned short>(ack.public_port()));
   }
-  do_receive();
+  DoReceive();
 }

@@ -69,7 +69,7 @@ cmake --build build --config Release --parallel
 cmake --install build --config Release
 ```
 
-# Linux编译
+## Linux编译
 
 ```
 cmake -S . -B build \
@@ -87,4 +87,30 @@ cmake -S . -B build \
 cmake --build build --parallel $(nproc)
 cmake --install build
 
+```
+
+# sqlite
+
+```
+git clone https://github.com/sqlite/sqlite.git --branch version-3.55.0 --depth 1
+```
+
+## windows 编译
+
+```
+nmake /f Makefile.msc libsqlite3.lib USE_CRT_DLL=1
+if not exist prefix\include mkdir prefix\include
+if not exist prefix\lib mkdir prefix\lib
+copy /Y sqlite3.h prefix\include\
+copy /Y libsqlite3.lib prefix\lib\
+```
+
+## Linux编译
+
+```
+mkdir -p build
+cd build
+../configure --prefix="$(pwd)/../prefix" --disable-shared --disable-tcl CFLAGS="-O2 -fPIC"
+make -j"$(nproc)"
+make install
 ```

@@ -1,4 +1,4 @@
-#include "UDPServer.h"
+#include "udp_server.h"
 
 #include "logger.h"
 #include "udp/udp.pb.h"
@@ -14,21 +14,21 @@ namespace {
 
 constexpr std::int64_t kMaxClockSkewMs = 5000;
 
-void fail_start(const char* what, unsigned short port, const boost::system::error_code& ec) {
+void FailStart(const char* what, unsigned short port, const boost::system::error_code& ec) {
   throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
 }
 
-std::int64_t now_ms() {
+std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
 }
 
 template <typename Message>
-std::string encode_datagram(hybrid::udp::DatagramType type, const Message& message) {
+std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message& message) {
   hybrid::udp::Datagram datagram;
   datagram.set_type(type);
-  datagram.set_time_ms(now_ms());
+  datagram.set_time_ms(NowMs());
   if (!message.SerializeToString(datagram.mutable_payload())) {
     return {};
   }
@@ -41,14 +41,14 @@ std::string encode_datagram(hybrid::udp::DatagramType type, const Message& messa
 
 } // namespace
 
-UDPServer& UDPServer::GetInstance() {
-  static UDPServer instance;
+UdpServer& UdpServer::GetInstance() {
+  static UdpServer instance;
   return instance;
 }
 
-UDPServer::UDPServer() : socket_(ioc_) {}
+UdpServer::UdpServer() : socket_(ioc_) {}
 
-UDPServer::~UDPServer() {
+UdpServer::~UdpServer() {
   ioc_.stop();
   boost::system::error_code ec;
   if (socket_.is_open()) {
@@ -59,7 +59,7 @@ UDPServer::~UDPServer() {
   }
 }
 
-void UDPServer::start(unsigned short port) {
+void UdpServer::Start(unsigned short port) {
   if (running_) {
     return;
   }
@@ -69,35 +69,35 @@ void UDPServer::start(unsigned short port) {
   const auto endpoint = boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), port_);
   socket_.open(endpoint.protocol(), ec);
   if (ec) {
-    fail_start("udp open", port_, ec);
+    FailStart("udp open", port_, ec);
   }
   socket_.set_option(boost::asio::socket_base::reuse_address(true), ec);
   if (ec) {
     const auto option_ec = ec;
     socket_.close(ec);
-    fail_start("udp set_option", port_, option_ec);
+    FailStart("udp set_option", port_, option_ec);
   }
   socket_.bind(endpoint, ec);
   if (ec) {
     const auto bind_ec = ec;
     socket_.close(ec);
-    fail_start("udp bind", port_, bind_ec);
+    FailStart("udp bind", port_, bind_ec);
   }
 
   LOG_INFO("udp listen: {}", port_);
   ioc_.restart();
-  do_receive();
+  DoReceive();
   worker_ = std::thread([this] { ioc_.run(); });
   running_ = true;
 }
 
-void UDPServer::do_receive() {
+void UdpServer::DoReceive() {
   socket_.async_receive_from(
       boost::asio::buffer(buffer_), remote_,
-      [this](const boost::system::error_code& ec, std::size_t bytes) { on_receive(ec, bytes); });
+      [this](const boost::system::error_code& ec, std::size_t bytes) { OnReceive(ec, bytes); });
 }
 
-void UDPServer::on_receive(const boost::system::error_code& ec, std::size_t bytes) {
+void UdpServer::OnReceive(const boost::system::error_code& ec, std::size_t bytes) {
   if (ec) {
     if (ec != boost::asio::error::operation_aborted) {
       LOG_INFO("udp: {}", ec.message());
@@ -106,7 +106,7 @@ void UDPServer::on_receive(const boost::system::error_code& ec, std::size_t byte
   }
 
   if (bytes == 0 || bytes > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    do_receive();
+    DoReceive();
     return;
   }
 
@@ -115,15 +115,15 @@ void UDPServer::on_receive(const boost::system::error_code& ec, std::size_t byte
   if (!datagram.ParseFromArray(buffer_.data(), static_cast<int>(bytes)) ||
       datagram.type() != hybrid::udp::DATAGRAM_TYPE_HEARTBEAT ||
       !heartbeat.ParseFromString(datagram.payload())) {
-    do_receive();
+    DoReceive();
     return;
   }
 
-  const auto now = now_ms();
+  const auto now = NowMs();
   const auto client_ms = datagram.time_ms();
   const auto skew_ms = client_ms > now ? client_ms - now : now - client_ms;
   if (skew_ms > kMaxClockSkewMs) {
-    do_receive();
+    DoReceive();
     return;
   }
 
@@ -135,9 +135,9 @@ void UDPServer::on_receive(const boost::system::error_code& ec, std::size_t byte
   ack.set_server_time_ms(now);
   ack.set_public_ip(mapped_ip);
   ack.set_public_port(mapped_port);
-  const auto reply = encode_datagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT_ACK, ack);
+  const auto reply = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT_ACK, ack);
   if (reply.empty()) {
-    do_receive();
+    DoReceive();
     return;
   }
 
@@ -146,5 +146,5 @@ void UDPServer::on_receive(const boost::system::error_code& ec, std::size_t byte
   if (send_ec) {
     LOG_INFO("{} udp: {}", mapped_ip, send_ec.message());
   }
-  do_receive();
+  DoReceive();
 }

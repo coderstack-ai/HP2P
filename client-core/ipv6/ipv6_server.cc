@@ -1,6 +1,6 @@
-#include "IPV6Server.h"
+#include "ipv6_server.h"
 
-#include "WSSClient.h"
+#include "wss_client.h"
 #include "logger.h"
 
 #include <boost/asio/ip/address_v6.hpp>
@@ -26,7 +26,7 @@
 
 namespace {
 
-int address_rank(const boost::asio::ip::address_v6& address) {
+int AddressRank(const boost::asio::ip::address_v6& address) {
   if (address.is_unspecified() || address.is_loopback() || address.is_link_local() ||
       address.is_multicast() || address.is_v4_mapped()) {
     return 0;
@@ -38,7 +38,7 @@ int address_rank(const boost::asio::ip::address_v6& address) {
   return 2;
 }
 
-boost::asio::ip::address_v6 find_ipv6() {
+boost::asio::ip::address_v6 FindIpv6() {
   boost::asio::ip::address_v6 best;
   int best_rank = 0;
 
@@ -69,7 +69,7 @@ boost::asio::ip::address_v6 find_ipv6() {
       boost::asio::ip::address_v6::bytes_type bytes{};
       std::memcpy(bytes.data(), &address->sin6_addr, bytes.size());
       const auto ipv6 = boost::asio::ip::address_v6(bytes, address->sin6_scope_id);
-      int rank = address_rank(ipv6);
+      int rank = AddressRank(ipv6);
       if (rank == 2 && unicast->SuffixOrigin == IpSuffixOriginRandom) {
         rank = 1;
       }
@@ -95,7 +95,7 @@ boost::asio::ip::address_v6 find_ipv6() {
     boost::asio::ip::address_v6::bytes_type bytes{};
     std::memcpy(bytes.data(), &address->sin6_addr, bytes.size());
     const auto ipv6 = boost::asio::ip::address_v6(bytes, address->sin6_scope_id);
-    const int rank = address_rank(ipv6);
+    const int rank = AddressRank(ipv6);
     if (rank > best_rank) {
       best = ipv6;
       best_rank = rank;
@@ -112,16 +112,16 @@ boost::asio::ip::address_v6 find_ipv6() {
 
 } // namespace
 
-IPV6Server& IPV6Server::GetInstance() {
-  static IPV6Server instance;
+Ipv6Server& Ipv6Server::GetInstance() {
+  static Ipv6Server instance;
   return instance;
 }
 
-IPV6Server::IPV6Server() : acceptor_(ioc_) {}
+Ipv6Server::Ipv6Server() : acceptor_(ioc_) {}
 
-IPV6Server::~IPV6Server() { stop_worker(); }
+Ipv6Server::~Ipv6Server() { StopWorker(); }
 
-void IPV6Server::stop_worker() {
+void Ipv6Server::StopWorker() {
   closing_ = true;
   ioc_.stop();
   boost::system::error_code ec;
@@ -134,12 +134,12 @@ void IPV6Server::stop_worker() {
   running_.store(false);
 }
 
-void IPV6Server::start() {
+void Ipv6Server::Start() {
   if (running_.exchange(true)) {
     return;
   }
 
-  const auto address = find_ipv6();
+  const auto address = FindIpv6();
   if (address.is_unspecified()) {
     running_.store(false);
     LOG_INFO("no ipv6 address");
@@ -182,31 +182,31 @@ void IPV6Server::start() {
   }
 
   const auto text = address.to_string();
-  WSSClient::GetInstance().set_ipv6_info(text, local.port());
+  WssClient::GetInstance().SetIpv6Info(text, local.port());
   LOG_INFO("ipv6 listen [{}]:{}", text, local.port());
 
   ioc_.restart();
-  do_accept();
+  DoAccept();
   worker_ = std::thread([this] { ioc_.run(); });
 }
 
-void IPV6Server::do_accept() {
+void Ipv6Server::DoAccept() {
   if (closing_) {
     return;
   }
   acceptor_.async_accept([this](const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket) {
-    on_accept(ec, std::move(socket));
+    OnAccept(ec, std::move(socket));
   });
 }
 
-void IPV6Server::on_accept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket) {
+void Ipv6Server::OnAccept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket) {
   if (closing_) {
     return;
   }
   if (ec) {
     if (ec != boost::asio::error::operation_aborted) {
       LOG_INFO("ipv6 accept: {}", ec.message());
-      do_accept();
+      DoAccept();
     }
     return;
   }
@@ -217,5 +217,5 @@ void IPV6Server::on_accept(const boost::system::error_code& ec, boost::asio::ip:
     LOG_INFO("ipv6 accept [{}]:{}", remote.address().to_string(), remote.port());
   }
   socket.close(endpoint_ec);
-  do_accept();
+  DoAccept();
 }
