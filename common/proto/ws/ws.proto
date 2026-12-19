@@ -39,6 +39,9 @@ message Heartbeat {
   // 客户端 UDP 公网地址。尚未收到打洞应答时为空。
   string public_ip = 2;
   uint32 public_port = 3;
+  // 客户端 IPv6 监听地址。没有可用 IPv6 时为空。
+  string ipv6 = 4;
+  uint32 ipv6_port = 5;
 }
 
 message HeartbeatAck {

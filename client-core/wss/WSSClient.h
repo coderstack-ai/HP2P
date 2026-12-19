@@ -42,6 +42,7 @@ public:
 
   // UDP 心跳应答里的公网地址。
   void set_public_address(const std::string& ip, unsigned short port);
+  void set_ipv6_info(const std::string& address, unsigned short port);
 
 private:
   WSSClient();
@@ -81,9 +82,12 @@ private:
   std::string client_id_;
   std::string display_name_;
   std::string public_ip_;
+  std::string ipv6_address_;
   unsigned short port_ = 0;
   unsigned short public_port_ = 0;
+  unsigned short ipv6_port_ = 0;
   std::mutex public_mu_;
+  std::mutex ipv6_mu_;
 
   std::mutex business_mu_;
   std::function<void(const std::string&)> business_handler_;

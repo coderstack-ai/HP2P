@@ -1,5 +1,7 @@
 #include "client-core-export.h"
 
+#include "IPV6Server.h"
+#include "Mul.h"
 #include "UDPClient.h"
 #include "WSSClient.h"
 #include "logger.h"
@@ -23,6 +25,8 @@ extern "C" int ClientCoreCreate(const char* connect_host, const char* server_nam
                static_cast<std::uint32_t>(payload.size()), user);
           });
     }
+    IPV6Server::GetInstance().start();
+    Mul::GetInstance().start();
     UDPClient::GetInstance().start(connect_host);
     const char* name = (server_name && server_name[0] != '\0') ? server_name : connect_host;
     WSSClient::GetInstance().start(connect_host, name, port, client_id, display_name ? display_name : "");

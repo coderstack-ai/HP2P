@@ -61,13 +61,23 @@ std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::strin
   return token;
 }
 
-void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms) {
+void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
+                           const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
+                           std::uint16_t ipv6_port) {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto found = clients_.find(client_id);
   if (found == clients_.end() || found->second.token != token) {
     return;
   }
   found->second.info.last_seen_ms = now_ms;
+  if (!ipv4.empty()) {
+    found->second.info.ipv4 = ipv4;
+    found->second.info.ipv4_port = ipv4_port;
+  }
+  if (!ipv6.empty()) {
+    found->second.info.ipv6 = ipv6;
+    found->second.info.ipv6_port = ipv6_port;
+  }
 }
 
 void ClientRegistry::remove(const std::string& client_id, std::uint64_t token) {

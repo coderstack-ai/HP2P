@@ -190,8 +190,16 @@ void WSSession::handle_message(const char *data, std::size_t size) {
       begin_close("invalid heartbeat");
       return;
     }
-    registry_->touch(client_id_, token_, now_ms());
-    LOG_INFO("{} heartbeat", client_id_);
+    const auto ipv4_port = heartbeat.public_port() <= 65535
+                               ? static_cast<std::uint16_t>(heartbeat.public_port())
+                               : static_cast<std::uint16_t>(0);
+    const auto ipv6_port = heartbeat.ipv6_port() <= 65535
+                               ? static_cast<std::uint16_t>(heartbeat.ipv6_port())
+                               : static_cast<std::uint16_t>(0);
+    registry_->touch(client_id_, token_, now_ms(), heartbeat.public_ip(), ipv4_port, heartbeat.ipv6(),
+                     ipv6_port);
+    LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_ip(), ipv4_port,
+             heartbeat.ipv6(), ipv6_port);
     hybrid::p2p::HeartbeatAck ack;
     ack.set_server_time_ms(now_ms());
     enqueue(encode_message(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK, ack));

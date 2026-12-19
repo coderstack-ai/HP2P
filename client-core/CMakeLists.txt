@@ -1,7 +1,11 @@
 add_library(client-core STATIC
   client-core-export.cc
   wss/WSSClient.cc
-  udp/UDPClient.cc)
+  udp/UDPClient.cc
+  mul/Mul.cc
+  mul/MulSender.cc
+  mul/MulReceiver.cc
+  ipv6/IPV6Server.cc)
 
 if(WIN32)
   target_compile_definitions(client-core PRIVATE
@@ -14,7 +18,9 @@ target_include_directories(client-core
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/wss"
-    "${CMAKE_CURRENT_SOURCE_DIR}/udp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/udp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/mul"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ipv6")
 
 find_package(OpenSSL REQUIRED)
 
@@ -26,6 +32,10 @@ target_link_libraries(client-core
     OpenSSL::SSL
     OpenSSL::Crypto
     Threads::Threads)
+
+if(WIN32)
+  target_link_libraries(client-core PRIVATE iphlpapi)
+endif()
 
 set_target_properties(client-core PROPERTIES
   OUTPUT_NAME client-core)
