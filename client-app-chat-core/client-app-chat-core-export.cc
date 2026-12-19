@@ -27,6 +27,14 @@ extern "C" int ChatCoreSetDisplayName(const char* display_name) {
   return ChatCore::GetInstance().SetDisplayName(display_name);
 }
 
+extern "C" int ChatCoreGetSetting(const char* key, char* buffer, int capacity) {
+  return ChatCore::GetInstance().GetSetting(key, buffer, capacity);
+}
+
+extern "C" int ChatCoreSetSetting(const char* key, const char* value) {
+  return ChatCore::GetInstance().SetSetting(key, value);
+}
+
 extern "C" int ChatCoreGetLogPath(char* buffer, int capacity) {
   return ChatCore::GetInstance().GetLogPath(buffer, capacity);
 }
@@ -49,6 +57,10 @@ extern "C" int ChatCoreGetConversations(ChatConversation* items, int capacity, i
 
 extern "C" int ChatCoreSendMessage(const char* peer_id, const char* body) {
   return ChatCore::GetInstance().SendChatMessage(peer_id, body);
+}
+
+extern "C" int ChatCoreSendFile(const char* peer_id, const char* file_path) {
+  return ChatCore::GetInstance().SendChatFile(peer_id, file_path);
 }
 
 extern "C" int ChatCoreGetMessages(const char* peer_id, ChatMessage* items, int capacity,

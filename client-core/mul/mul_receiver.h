@@ -30,7 +30,8 @@ public:
   MulReceiver& operator=(const MulReceiver&) = delete;
 
   // group 必须是 IPv4 组播地址。已经启动时直接返回。
-  void Start(const std::string& group, unsigned short port, const std::string& client_id);
+  void Start(const std::string& group, unsigned short port, const std::string& client_id,
+             const std::string& broadcast_type, const std::string& server_name);
   std::vector<MulClient> GetUsers();
 
 private:
@@ -49,6 +50,8 @@ private:
   std::string packet_header_ = "HP2P";
   std::int64_t lan_expire_ms_ = 90000;
   std::string client_id_;
+  std::string broadcast_type_;
+  std::string server_name_;
 
   boost::asio::io_context ioc_;
   std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;

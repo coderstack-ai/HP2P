@@ -132,10 +132,67 @@
         </Grid>
 
         <Grid Grid.Column="2" Background="#F5F5F5">
+            <Grid x:Name="PlaceholderPane" Background="#F5F5F5"
+                  PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
+                  PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
+                <TextBlock Text="HP2PChat" FontSize="28" FontWeight="SemiBold" Foreground="#C8C8C8"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+
+            <Grid x:Name="LanProfilePane" Background="#F5F5F5" Visibility="Collapsed"
+                  PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
+                  PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                    <Border Width="64" Height="64" CornerRadius="4" Background="#D8D8D8"
+                            HorizontalAlignment="Center">
+                        <TextBlock x:Name="LanProfileAvatar" FontSize="24" FontWeight="SemiBold"
+                                   Foreground="#4A4A4A" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="LanProfileName" FontSize="18" FontWeight="SemiBold"
+                               Foreground="#191919" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="LanProfileId" FontSize="13" Foreground="#B0B0B0"
+                               HorizontalAlignment="Center"/>
+                    <Button x:Name="LanProfileButton" Width="140" Height="36" CornerRadius="4"
+                            Background="#07C160" Foreground="White" BorderThickness="0"
+                            Click="OnLanProfileAction"/>
+                    <TextBlock x:Name="LanProfileStatus" FontSize="13" Foreground="#E35D5D"
+                               HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+
+            <Grid x:Name="ContactProfilePane" Background="#F5F5F5" Visibility="Collapsed"
+                  PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
+                  PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                    <Border Width="64" Height="64" CornerRadius="4" Background="#D8D8D8"
+                            HorizontalAlignment="Center">
+                        <TextBlock x:Name="ContactProfileAvatar" FontSize="24" FontWeight="SemiBold"
+                                   Foreground="#4A4A4A" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="ContactProfileName" FontSize="18" FontWeight="SemiBold"
+                               Foreground="#191919" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="ContactProfileId" FontSize="13" Foreground="#B0B0B0"
+                               HorizontalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                        <Button Content="设置备注" Width="100" Height="36" CornerRadius="4"
+                                Background="#E9E9E9" Foreground="#191919" BorderThickness="0"
+                                Click="OnSetContactRemark"/>
+                        <Button Content="发送消息" Width="100" Height="36" CornerRadius="4"
+                                Background="#07C160" Foreground="White" BorderThickness="0"
+                                Click="OnContactSendMessage"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <Grid x:Name="ChatPane" Background="#F5F5F5" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="54"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="160"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="120"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <Grid x:Name="ChatHeader" Padding="16,0" BorderBrush="#E5E5E5" BorderThickness="0,0,0,1"
@@ -151,7 +208,6 @@
                     <Style TargetType="ListViewItem">
                         <Setter Property="Padding" Value="0"/>
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="IsHitTestVisible" Value="False"/>
                     </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
@@ -170,16 +226,48 @@
                                                    VerticalAlignment="Center"/>
                                     </Border>
                                     <Border Background="White" CornerRadius="4" Padding="10,8" MaxWidth="420">
-                                        <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
-                                                   TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                        <Grid>
+                                            <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
+                                                       TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Visibility="{Binding TextVisibility}"/>
+                                            <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
+                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"/>
+                                            <MediaPlayerElement Source="{Binding MediaSource}" MaxWidth="320"
+                                                                MaxHeight="240" AreTransportControlsEnabled="True"
+                                                                AutoPlay="False"
+                                                                Visibility="{Binding VideoVisibility}"/>
+                                            <Button Background="Transparent" BorderThickness="0" Padding="0"
+                                                    HorizontalAlignment="Left"
+                                                    Visibility="{Binding FileVisibility}"
+                                                    Tag="{Binding FilePath}" Click="OnOpenChatFile">
+                                                <TextBlock Text="{Binding FileLabel}" FontSize="14"
+                                                           Foreground="#191919" TextWrapping="Wrap"/>
+                                            </Button>
+                                        </Grid>
                                     </Border>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="8"
                                             HorizontalAlignment="{Binding MineAlignment}"
                                             Visibility="{Binding MineVisibility}">
                                     <Border Background="#95EC69" CornerRadius="4" Padding="10,8" MaxWidth="420">
-                                        <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
-                                                   TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                        <Grid>
+                                            <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
+                                                       TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Visibility="{Binding TextVisibility}"/>
+                                            <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
+                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"/>
+                                            <MediaPlayerElement Source="{Binding MediaSource}" MaxWidth="320"
+                                                                MaxHeight="240" AreTransportControlsEnabled="True"
+                                                                AutoPlay="False"
+                                                                Visibility="{Binding VideoVisibility}"/>
+                                            <Button Background="Transparent" BorderThickness="0" Padding="0"
+                                                    HorizontalAlignment="Left"
+                                                    Visibility="{Binding FileVisibility}"
+                                                    Tag="{Binding FilePath}" Click="OnOpenChatFile">
+                                                <TextBlock Text="{Binding FileLabel}" FontSize="14"
+                                                           Foreground="#191919" TextWrapping="Wrap"/>
+                                            </Button>
+                                        </Grid>
                                     </Border>
                                     <Border Width="36" Height="36" CornerRadius="4" Background="#07C160">
                                         <TextBlock Text="{Binding MineAvatar}" FontSize="14" FontWeight="SemiBold"
@@ -194,31 +282,41 @@
             </ListView>
 
             <Grid Grid.Row="2" Background="#F5F5F5" BorderBrush="#E5E5E5" BorderThickness="0,1,0,0"
-                  Padding="12,8,12,10">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <TextBox x:Name="InputBox" AcceptsReturn="True" TextWrapping="Wrap"
-                         BorderThickness="0" Background="#F5F5F5" FontSize="14"
-                         PlaceholderText="" IsEnabled="False">
-                    <TextBox.Resources>
-                        <SolidColorBrush x:Key="TextControlBackground" Color="#F5F5F5"/>
-                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F5F5F5"/>
-                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#F5F5F5"/>
-                        <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#F5F5F5"/>
-                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
-                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
-                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
-                        <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent"/>
-                        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
-                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
-                    </TextBox.Resources>
-                </TextBox>
-                <Button x:Name="SendButton" Grid.Row="1" Content="发送" Width="72" Height="28"
+                  Padding="12,8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ImageButton" Content="图片" Width="56" Height="28"
+                            CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                            BorderThickness="0" IsEnabled="False" Click="OnSendImage"/>
+                    <Button x:Name="VideoButton" Content="视频" Width="56" Height="28"
+                            CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                            BorderThickness="0" IsEnabled="False" Click="OnSendVideo"/>
+                    <Button x:Name="FileButton" Content="文件" Width="56" Height="28"
+                            CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                            BorderThickness="0" IsEnabled="False" Click="OnSendFile"/>
+                </StackPanel>
+            </Grid>
+            <TextBox x:Name="InputBox" Grid.Row="3" AcceptsReturn="True" TextWrapping="Wrap"
+                     BorderThickness="0" Background="#F5F5F5" FontSize="14"
+                     Padding="12,8" PlaceholderText="" IsEnabled="False">
+                <TextBox.Resources>
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#F5F5F5"/>
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F5F5F5"/>
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#F5F5F5"/>
+                    <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#F5F5F5"/>
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
+                    <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent"/>
+                    <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                </TextBox.Resources>
+            </TextBox>
+            <Grid Grid.Row="4" Background="#F5F5F5" Padding="12,4,12,10">
+                <Button x:Name="SendButton" Content="发送" Width="72" Height="28"
                         HorizontalAlignment="Right" CornerRadius="4"
                         Background="#E9E9E9" Foreground="#07C160" BorderThickness="0"
                         IsEnabled="False" Click="OnSend"/>
+            </Grid>
             </Grid>
         </Grid>
 
@@ -234,6 +332,23 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                         <Button Content="取消" Width="72" Height="32" Click="OnCancelSettings"/>
                         <Button Content="保存" Width="72" Height="32" Click="OnSaveSettings"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="RemarkPanel" Grid.ColumnSpan="3" Background="#66000000"
+              Visibility="Collapsed">
+            <Border Width="320" Background="White" CornerRadius="8" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="设置备注" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
+                    <TextBox x:Name="RemarkBox" PlaceholderText="备注名称" Height="36" CornerRadius="4"/>
+                    <TextBlock x:Name="RemarkStatus" FontSize="13" Foreground="#E35D5D"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="取消" Width="72" Height="32" Click="OnCancelRemark"/>
+                        <Button Content="保存" Width="72" Height="32" Click="OnSaveRemark"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

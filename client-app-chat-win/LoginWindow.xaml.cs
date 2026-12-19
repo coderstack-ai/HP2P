@@ -207,7 +207,7 @@ public sealed partial class LoginWindow : Window
         }
         catch (Exception ex)
         {
-            LoginStatus.Text = ex.Message;
+            LoginStatus.Text = LoginErrorText(ex.Message);
             LoginButton.IsEnabled = false;
         }
     }
@@ -237,12 +237,12 @@ public sealed partial class LoginWindow : Window
     {
         if (!ParseServer(ServerBox.Text ?? "", out var host, out var server))
         {
-            LoginStatus.Text = "服务器地址无效";
+            LoginStatus.Text = "invalid server address";
             return;
         }
         var account = (AccountBox.Text ?? "").Trim();
         LoginButton.IsEnabled = false;
-        LoginStatus.Text = "正在登录";
+        LoginStatus.Text = "logging in";
         try
         {
             await Task.Run(() => ChatCore.Login(host, server, account, account));
@@ -250,9 +250,32 @@ public sealed partial class LoginWindow : Window
         }
         catch (Exception ex)
         {
-            LoginStatus.Text = ex.Message;
+            LoginStatus.Text = LoginErrorText(ex.Message);
             LoginButton.IsEnabled = true;
         }
+    }
+
+    private static string LoginErrorText(string error)
+    {
+        return error switch
+        {
+            "该号码已被占用" => "client id occupied",
+            "登录失败" => "login failed",
+            "登陆失败" => "login failed",
+            "数据库未打开" => "database not open",
+            "已经登录" => "already logged in",
+            "服务器地址为空" => "server address is empty",
+            "客户端id必须是6到12位数字" => "client id must be 6 to 12 digits",
+            "读取名称失败" => "failed to read display name",
+            "显示名过长" => "display name too long",
+            "打开账号数据库失败" => "failed to open account database",
+            "保存账号失败" => "failed to save account",
+            "打开数据库失败" => "failed to open database",
+            "无法获取数据库路径" => "failed to get database path",
+            "无法创建数据库目录" => "failed to create database directory",
+            "未知错误" => "unknown error",
+            _ => string.IsNullOrWhiteSpace(error) ? "login failed" : error
+        };
     }
 
     private void OnExit(object sender, RoutedEventArgs e)

@@ -37,7 +37,8 @@ void MulSender::StopWorker() {
 }
 
 void MulSender::Start(const std::string& group, unsigned short port, const std::string& client_id,
-                      const std::string& display_name) {
+                      const std::string& display_name, const std::string& broadcast_type,
+                      const std::string& server_name) {
   if (client_id.empty()) {
     throw std::runtime_error("client id is empty");
   }
@@ -45,6 +46,8 @@ void MulSender::Start(const std::string& group, unsigned short port, const std::
     std::lock_guard<std::mutex> lock(identity_mu_);
     client_id_ = client_id;
     display_name_ = display_name;
+    broadcast_type_ = broadcast_type;
+    server_name_ = server_name;
   }
   if (running_.exchange(true)) {
     return;
@@ -114,6 +117,8 @@ void MulSender::Announce() {
     nlohmann::json body;
     body["id"] = client_id_;
     body["name"] = display_name_;
+    body["type"] = broadcast_type_;
+    body["server"] = server_name_;
     payload = packet_header_ + body.dump();
   }
   try {

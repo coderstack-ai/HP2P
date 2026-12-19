@@ -21,7 +21,10 @@ extern "C" {
 
 typedef struct ChatFriend {
   char friend_id[16];
+  char name[128];
   char display_name[128];
+  int64_t added_at_ms;
+  int64_t updated_at_ms;
 } ChatFriend;
 
 typedef struct ChatLanUser {
@@ -48,7 +51,7 @@ typedef struct ChatUsername {
 typedef struct ChatMessage {
   char peer_id[16];
   char sender_id[16];
-  char body[1024];
+  char body[2048];
   int64_t sent_at_ms;
 } ChatMessage;
 
@@ -75,6 +78,12 @@ CHAT_CORE_API int ChatCoreGetDisplayName(char* buffer, int capacity);
 /* 保存当前登录账号的名称。成功返回 0。 */
 CHAT_CORE_API int ChatCoreSetDisplayName(const char* display_name);
 
+/* 读取当前账号的设置。没有该 key 时返回空字符串。成功返回 0。 */
+CHAT_CORE_API int ChatCoreGetSetting(const char* key, char* buffer, int capacity);
+
+/* 保存当前账号的设置。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetSetting(const char* key, const char* value);
+
 /* 读取日志文件路径。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetLogPath(char* buffer, int capacity);
 
@@ -91,6 +100,9 @@ CHAT_CORE_API int ChatCoreGetConversations(ChatConversation* items, int capacity
 
 /* 向好友发送一条消息，并写入当前账号的本地数据库。成功返回 0。 */
 CHAT_CORE_API int ChatCoreSendMessage(const char* peer_id, const char* body);
+
+/* 向好友发送图片、视频或文件。file_path 为本地文件路径。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSendFile(const char* peer_id, const char* file_path);
 
 /* 读取与某个好友的历史消息，按时间从早到晚。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetMessages(const char* peer_id, ChatMessage* items, int capacity,

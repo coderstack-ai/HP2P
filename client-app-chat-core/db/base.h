@@ -8,7 +8,7 @@
 #include <mutex>
 #include <string>
 
-// 基础库。保存登录过的账号、服务器和用户名。路径由内部维护。
+// 基础库。保存登录过的账号、服务器和用户名。
 class BaseDb {
  public:
   static BaseDb& GetInstance();
@@ -16,27 +16,50 @@ class BaseDb {
   BaseDb(const BaseDb&) = delete;
   BaseDb& operator=(const BaseDb&) = delete;
 
-  bool Open(std::string& error);
+  bool Open(const std::string& dir, std::string& error);
   void Close();
   bool IsOpen() const;
-  std::string LogPath() const;
 
-  bool SaveAccount(const std::string& client_id, const std::string& display_name,
-                    const std::string& connect_host, const std::string& server_name, int port,
-                    std::int64_t now_ms, std::string& error);
-  bool GetDisplayName(const std::string& client_id, std::string& display_name, std::string& error);
-  bool UpdateDisplayName(const std::string& client_id, const std::string& display_name,
-                          std::int64_t now_ms, std::string& error);
+  bool SaveAccount(const std::string& client_id, const std::string& connect_host,
+                    const std::string& server_name, std::int64_t now_ms, std::string& error);
   bool ListServers(ChatServer* items, int capacity, int* total, std::string& error);
   bool ListUsernames(ChatUsername* items, int capacity, int* total, std::string& error);
 
  private:
+  class Statement {
+   public:
+    Statement() = default;
+    explicit Statement(sqlite3_stmt* stmt) : stmt_(stmt) {}
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    Statement(Statement&& other) noexcept : stmt_(other.stmt_) { other.stmt_ = nullptr; }
+    Statement& operator=(Statement&& other) noexcept {
+      if (this != &other) {
+        sqlite3_finalize(stmt_);
+        stmt_ = other.stmt_;
+        other.stmt_ = nullptr;
+      }
+      return *this;
+    }
+    ~Statement() { sqlite3_finalize(stmt_); }
+
+    sqlite3_stmt* Get() const { return stmt_; }
+
+   private:
+    sqlite3_stmt* stmt_ = nullptr;
+  };
+
   BaseDb() = default;
   ~BaseDb();
 
+  static void CopyText(char* dest, std::size_t capacity, const unsigned char* text);
+  bool Prepare(const char* sql, Statement& out, std::string& error);
+  bool Exec(const char* sql, std::string& error);
+  void CloseDb();
+  bool OpenDb(const std::string& path, const char* schema, std::string& error);
+
   mutable std::mutex mu_;
   sqlite3* db_ = nullptr;
-  std::string log_path_;
 };
 
 #endif

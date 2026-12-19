@@ -18,7 +18,8 @@ public:
   Mul& operator=(const Mul&) = delete;
 
   // 已经启动时直接返回。
-  void Start(const std::string& client_id, const std::string& display_name);
+  void Start(const std::string& client_id, const std::string& display_name,
+             const std::string& broadcast_type, const std::string& server_name);
   std::vector<MulUser> GetUsers();
 
 private:
@@ -29,6 +30,8 @@ private:
   unsigned short port_ = 9112;
   std::string client_id_;
   std::string display_name_;
+  std::string broadcast_type_;
+  std::string server_name_;
 };
 
 #endif

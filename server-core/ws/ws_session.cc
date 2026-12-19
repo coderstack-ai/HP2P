@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
+constexpr std::size_t kMaxMessageBytes = 64 * 1024 * 1024;
 constexpr std::size_t kMaxIdBytes = 128;
 constexpr auto kLoginTimeout = std::chrono::seconds(5);
 constexpr std::int64_t kMaxClockSkewMs = 5000;
@@ -35,9 +35,8 @@ WsSession::WsSession(tcp::socket &&socket,
       heartbeat_timeout_ms_(heartbeat_timeout_ms), udp_port_(udp_port) {}
 
 void WsSession::Run() {
-  net::dispatch(
-      ws_.get_executor(),
-      beast::bind_front_handler(&WsSession::OnRun, shared_from_this()));
+  net::dispatch(ws_.get_executor(), beast::bind_front_handler(
+                                        &WsSession::OnRun, shared_from_this()));
 }
 
 void WsSession::RequestClose(std::string reason) {
@@ -168,7 +167,7 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       hybrid::p2p::LoginAck ack;
       ack.set_accepted(false);
       ack.set_client_id(login.client_id());
-      ack.set_message("该号码已被占用");
+      ack.set_message("client id occupied");
       Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_LOGIN_ACK, ack));
       BeginClose("client id occupied");
       return;
@@ -198,16 +197,18 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       BeginClose("invalid heartbeat");
       return;
     }
-    const auto ipv4_port = heartbeat.public_port() <= 65535
-                               ? static_cast<std::uint16_t>(heartbeat.public_port())
-                               : static_cast<std::uint16_t>(0);
-    const auto ipv6_port = heartbeat.ipv6_port() <= 65535
-                               ? static_cast<std::uint16_t>(heartbeat.ipv6_port())
-                               : static_cast<std::uint16_t>(0);
-    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_ip(), ipv4_port, heartbeat.ipv6(),
-                     ipv6_port);
-    LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_ip(), ipv4_port,
-             heartbeat.ipv6(), ipv6_port);
+    const auto ipv4_port =
+        heartbeat.public_port() <= 65535
+            ? static_cast<std::uint16_t>(heartbeat.public_port())
+            : static_cast<std::uint16_t>(0);
+    const auto ipv6_port =
+        heartbeat.ipv6_port() <= 65535
+            ? static_cast<std::uint16_t>(heartbeat.ipv6_port())
+            : static_cast<std::uint16_t>(0);
+    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_ip(),
+                     ipv4_port, heartbeat.ipv6(), ipv6_port);
+    LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_ip(),
+             ipv4_port, heartbeat.ipv6(), ipv6_port);
     hybrid::p2p::HeartbeatAck ack;
     ack.set_server_time_ms(NowMs());
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK, ack));

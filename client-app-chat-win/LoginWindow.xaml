@@ -5,6 +5,26 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="登录">
     <Border CornerRadius="16" BorderThickness="0" Background="#F5F5F7">
+    <Border.Resources>
+        <SolidColorBrush x:Key="ComboBoxBackground" Color="White"/>
+        <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="White"/>
+        <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="White"/>
+        <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="White"/>
+        <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="White"/>
+        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#D2D2D7"/>
+        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#D2D2D7"/>
+        <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#D2D2D7"/>
+        <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushFocused" Color="Transparent"/>
+        <Thickness x:Key="ComboBoxBackgroundBorderThicknessFocused">0</Thickness>
+        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
+        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent"/>
+        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent"/>
+        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
+        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
+        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+    </Border.Resources>
     <Grid x:Name="RootGrid" Background="#F5F5F7" Loaded="OnLoaded" DoubleTapped="OnDoubleTapped">
         <Grid x:Name="DragRegion" Background="#F5F5F7"
               PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
@@ -34,8 +54,30 @@
                 </Grid>
                 <ComboBox x:Name="ServerBox" Grid.Column="1" Height="44" FontSize="18"
                           IsEditable="True" HorizontalAlignment="Stretch"
-                          CornerRadius="10" BorderBrush="#D2D2D7" Background="White"
-                          PlaceholderText="域名或 IP@域名"/>
+                          CornerRadius="10" BorderThickness="1" BorderBrush="#D2D2D7" Background="White"
+                          UseSystemFocusVisuals="False"
+                          PlaceholderText="域名或 IP@域名">
+                    <ComboBox.Resources>
+                        <SolidColorBrush x:Key="ComboBoxBackground" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushFocused" Color="Transparent"/>
+                        <Thickness x:Key="ComboBoxBackgroundBorderThicknessFocused">0</Thickness>
+                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
+                        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                    </ComboBox.Resources>
+                </ComboBox>
             </Grid>
 
             <Grid Margin="0,0,0,40" ColumnSpacing="12">
@@ -51,8 +93,30 @@
                 </Grid>
                 <ComboBox x:Name="AccountBox" Grid.Column="1" Height="44" FontSize="18"
                           IsEditable="True" HorizontalAlignment="Stretch"
-                          CornerRadius="10" BorderBrush="#D2D2D7" Background="White"
-                          PlaceholderText="6到12位数字"/>
+                          CornerRadius="10" BorderThickness="1" BorderBrush="#D2D2D7" Background="White"
+                          UseSystemFocusVisuals="False"
+                          PlaceholderText="6到12位数字">
+                    <ComboBox.Resources>
+                        <SolidColorBrush x:Key="ComboBoxBackground" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="White"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#D2D2D7"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushFocused" Color="Transparent"/>
+                        <Thickness x:Key="ComboBoxBackgroundBorderThicknessFocused">0</Thickness>
+                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
+                        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                    </ComboBox.Resources>
+                </ComboBox>
             </Grid>
 
             <Button x:Name="LoginButton" Content="登陆" Height="48" FontSize="22"

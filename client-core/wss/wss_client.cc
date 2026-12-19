@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
+constexpr std::size_t kMaxMessageBytes = 64 * 1024 * 1024;
 constexpr std::size_t kMaxIdBytes = 128;
 constexpr auto kConnectTimeout = std::chrono::seconds(35);
 constexpr auto kHeartbeatInterval = std::chrono::seconds(30);

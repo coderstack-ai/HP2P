@@ -32,10 +32,13 @@ void MulReceiver::StopWorker() {
 }
 
 void MulReceiver::Start(const std::string& group, unsigned short port,
-                        const std::string& client_id) {
+                        const std::string& client_id, const std::string& broadcast_type,
+                        const std::string& server_name) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     client_id_ = client_id;
+    broadcast_type_ = broadcast_type;
+    server_name_ = server_name;
   }
   if (running_.exchange(true)) {
     return;
@@ -141,11 +144,20 @@ void MulReceiver::HandlePayload(const std::string& payload) {
   if (body.contains("name") && body["name"].is_string()) {
     display_name = body["name"].get<std::string>();
   }
+  std::string broadcast_type;
+  if (body.contains("type") && body["type"].is_string()) {
+    broadcast_type = body["type"].get<std::string>();
+  }
+  std::string server_name;
+  if (body.contains("server") && body["server"].is_string()) {
+    server_name = body["server"].get<std::string>();
+  }
   if (client_id.empty() || !IsClientId(client_id) || display_name.size() > 127) {
     return;
   }
   std::lock_guard<std::mutex> lock(mu_);
-  if (client_id == client_id_) {
+  if (client_id == client_id_ || broadcast_type != broadcast_type_ ||
+      server_name != server_name_) {
     return;
   }
   MulClient& user = users_[client_id];

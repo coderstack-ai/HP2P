@@ -8,11 +8,15 @@ Mul& Mul::GetInstance() {
   return instance;
 }
 
-void Mul::Start(const std::string& client_id, const std::string& display_name) {
+void Mul::Start(const std::string& client_id, const std::string& display_name,
+                const std::string& broadcast_type, const std::string& server_name) {
   client_id_ = client_id;
   display_name_ = display_name;
-  MulReceiver::GetInstance().Start(group_, port_, client_id);
-  MulSender::GetInstance().Start(group_, port_, client_id, display_name);
+  broadcast_type_ = broadcast_type;
+  server_name_ = server_name;
+  MulReceiver::GetInstance().Start(group_, port_, client_id, broadcast_type, server_name);
+  MulSender::GetInstance().Start(group_, port_, client_id, display_name, broadcast_type,
+                                 server_name);
 }
 
 std::vector<MulUser> Mul::GetUsers() {
