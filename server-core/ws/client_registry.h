@@ -19,6 +19,9 @@ struct ClientInfo {
   std::uint16_t ipv6_port = 0;
   std::int64_t connected_at_ms = 0;
   std::int64_t last_seen_ms = 0;
+  // 最近一次心跳的时间。还没收到心跳时为 0。
+  std::int64_t last_heartbeat_ms = 0;
+  bool online = false;
 };
 
 using ClientCallback = std::function<void(const ClientInfo&)>;

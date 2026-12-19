@@ -36,6 +36,7 @@ std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::strin
     }
 
     token = next_token_++;
+    info.online = true;
     Record record;
     record.info = info;
     record.token = token;
@@ -48,6 +49,7 @@ std::uint64_t ClientRegistry::add(ClientInfo info, std::function<void(std::strin
   }
 
   if (replaced) {
+    replaced_info.online = false;
     if (offline_callback) {
       offline_callback(replaced_info);
     }
@@ -70,6 +72,7 @@ void ClientRegistry::touch(const std::string& client_id, std::uint64_t token, st
     return;
   }
   found->second.info.last_seen_ms = now_ms;
+  found->second.info.last_heartbeat_ms = now_ms;
   if (!ipv4.empty()) {
     found->second.info.ipv4 = ipv4;
     found->second.info.ipv4_port = ipv4_port;
@@ -90,6 +93,7 @@ void ClientRegistry::remove(const std::string& client_id, std::uint64_t token) {
       return;
     }
     info = found->second.info;
+    info.online = false;
     clients_.erase(found);
     offline_callback = on_offline_;
   }
