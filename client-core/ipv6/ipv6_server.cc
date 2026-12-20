@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -134,6 +135,10 @@ void Ipv6Server::StopWorker() {
   running_.store(false);
 }
 
+void Ipv6Server::SetAcceptHandler(std::function<void(boost::asio::ip::tcp::socket)> handler) {
+  accept_handler_ = std::move(handler);
+}
+
 void Ipv6Server::Start() {
   if (running_.exchange(true)) {
     return;
@@ -216,6 +221,10 @@ void Ipv6Server::OnAccept(const boost::system::error_code& ec, boost::asio::ip::
   if (!endpoint_ec) {
     LOG_INFO("ipv6 accept [{}]:{}", remote.address().to_string(), remote.port());
   }
-  socket.close(endpoint_ec);
+  if (accept_handler_) {
+    accept_handler_(std::move(socket));
+  } else {
+    socket.close(endpoint_ec);
+  }
   DoAccept();
 }

@@ -8,9 +8,13 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Graphics;
-using Windows.Media.Core;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace ClientAppChatWin;
@@ -36,6 +40,11 @@ public sealed partial class HomeWindow : Window
     private string _lanPeerTitle = "";
     private string? _contactPeerId;
     private string _contactPeerTitle = "";
+    private string? _groupId;
+    private string _groupTitle = "";
+    private readonly HashSet<string> _groupSelection = new();
+    private readonly ObservableCollection<SessionItem> _groupFriends = new();
+    private bool _fillingGroupFriends;
     private TrayIcon? _trayIcon;
     private DispatcherTimer? _chatTimer;
     private int _loadedMessageCount;
@@ -49,6 +58,7 @@ public sealed partial class HomeWindow : Window
         ApplyDisplayName(account);
         SessionList.ItemsSource = _sessions;
         MessageList.ItemsSource = _messages;
+        GroupFriendList.ItemsSource = _groupFriends;
         SessionList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnSessionListPointerPressed), true);
         SessionList.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnSessionListPointerMoved), true);
         SessionList.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSessionListPointerReleased), true);
@@ -198,6 +208,12 @@ public sealed partial class HomeWindow : Window
     private static extern bool GetCursorPos(out CursorPoint point);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr instance, int cursorName);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr cursor);
+
+    [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hwnd, int index);
 
     [DllImport("user32.dll")]
@@ -252,6 +268,15 @@ public sealed partial class HomeWindow : Window
         RefreshLists();
     }
 
+    private void OnShowGroups(object sender, RoutedEventArgs e)
+    {
+        _nav = HomeNav.Groups;
+        ResetLanPull();
+        SetNavState();
+        ShowPlaceholderPane();
+        RefreshLists();
+    }
+
     private void OnShowLan(object sender, RoutedEventArgs e)
     {
         _nav = HomeNav.Lan;
@@ -276,11 +301,14 @@ public sealed partial class HomeWindow : Window
         ChatPane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Collapsed;
+        GroupProfilePane.Visibility = Visibility.Collapsed;
         PlaceholderPane.Visibility = Visibility.Visible;
         _lanPeerId = null;
         _lanPeerTitle = "";
         _contactPeerId = null;
         _contactPeerTitle = "";
+        _groupId = null;
+        _groupTitle = "";
         LanProfileStatus.Text = "";
     }
 
@@ -289,6 +317,7 @@ public sealed partial class HomeWindow : Window
         PlaceholderPane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Collapsed;
+        GroupProfilePane.Visibility = Visibility.Collapsed;
         ChatPane.Visibility = Visibility.Visible;
     }
 
@@ -305,6 +334,7 @@ public sealed partial class HomeWindow : Window
         PlaceholderPane.Visibility = Visibility.Collapsed;
         ChatPane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Collapsed;
+        GroupProfilePane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Visible;
     }
 
@@ -319,7 +349,120 @@ public sealed partial class HomeWindow : Window
         PlaceholderPane.Visibility = Visibility.Collapsed;
         ChatPane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Collapsed;
+        GroupProfilePane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Visible;
+    }
+
+    private void ShowGroupProfile(SessionItem item)
+    {
+        _groupId = item.PeerId;
+        _groupTitle = item.Title;
+        _selectedPeerId = item.PeerId;
+        GroupProfileAvatar.Text = FirstChar(item.Title);
+        GroupProfileName.Text = item.Title;
+        GroupProfileId.Text = item.PeerId;
+        GroupProfileMembers.Text = item.Preview;
+        var ownGroup = IsOwnGroup(item.PeerId);
+        SetGroupNameButton.Visibility = ownGroup ? Visibility.Visible : Visibility.Collapsed;
+        DeleteGroupButton.Visibility = ownGroup ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderPane.Visibility = Visibility.Collapsed;
+        ChatPane.Visibility = Visibility.Collapsed;
+        LanProfilePane.Visibility = Visibility.Collapsed;
+        ContactProfilePane.Visibility = Visibility.Collapsed;
+        GroupProfilePane.Visibility = Visibility.Visible;
+    }
+
+    private bool IsOwnGroup(string groupId) =>
+        groupId.StartsWith(_account + "_", StringComparison.Ordinal);
+
+    private void OnSetGroupName(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_groupId) || !IsOwnGroup(_groupId))
+        {
+            return;
+        }
+        GroupNameBox.Text = _groupTitle;
+        GroupNameStatus.Text = "";
+        GroupNamePanel.Visibility = Visibility.Visible;
+        GroupNameBox.Focus(FocusState.Programmatic);
+    }
+
+    private void OnCancelGroupName(object sender, RoutedEventArgs e)
+    {
+        GroupNamePanel.Visibility = Visibility.Collapsed;
+        GroupNameStatus.Text = "";
+    }
+
+    private void OnSaveGroupName(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_groupId) || !IsOwnGroup(_groupId))
+        {
+            return;
+        }
+        try
+        {
+            var title = (GroupNameBox.Text ?? "").Trim();
+            ChatCore.SetGroupTitle(_groupId, title);
+            _groupTitle = title;
+            GroupProfileAvatar.Text = FirstChar(title);
+            GroupProfileName.Text = title;
+            GroupNamePanel.Visibility = Visibility.Collapsed;
+            GroupNameStatus.Text = "";
+            RefreshLists();
+        }
+        catch (Exception ex)
+        {
+            GroupNameStatus.Text = ex.Message;
+        }
+    }
+
+    private void OnDeleteGroup(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_groupId) || !IsOwnGroup(_groupId))
+        {
+            return;
+        }
+        DeleteGroupHint.Text = "确定删除群组 " + _groupTitle + "？";
+        DeleteGroupStatus.Text = "";
+        DeleteGroupPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnCancelDeleteGroup(object sender, RoutedEventArgs e)
+    {
+        DeleteGroupPanel.Visibility = Visibility.Collapsed;
+        DeleteGroupStatus.Text = "";
+    }
+
+    private void OnConfirmDeleteGroup(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_groupId) || !IsOwnGroup(_groupId))
+        {
+            return;
+        }
+        try
+        {
+            ChatCore.DeleteGroup(_groupId);
+            DeleteGroupPanel.Visibility = Visibility.Collapsed;
+            DeleteGroupStatus.Text = "";
+            ShowPlaceholderPane();
+            RefreshLists();
+        }
+        catch (Exception ex)
+        {
+            DeleteGroupStatus.Text = ex.Message;
+        }
+    }
+
+    private void OnGroupSendMessage(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_groupId))
+        {
+            return;
+        }
+        _nav = HomeNav.Chats;
+        SetNavState();
+        OpenChat(_groupId, _groupTitle);
+        RefreshLists();
     }
 
     private void OnSetContactRemark(object sender, RoutedEventArgs e)
@@ -360,6 +503,43 @@ public sealed partial class HomeWindow : Window
         catch (Exception ex)
         {
             RemarkStatus.Text = ex.Message;
+        }
+    }
+
+    private void OnDeleteContact(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_contactPeerId))
+        {
+            return;
+        }
+        DeleteFriendHint.Text = "确定删除好友 " + _contactPeerTitle + "？";
+        DeleteFriendStatus.Text = "";
+        DeleteFriendPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnCancelDeleteFriend(object sender, RoutedEventArgs e)
+    {
+        DeleteFriendPanel.Visibility = Visibility.Collapsed;
+        DeleteFriendStatus.Text = "";
+    }
+
+    private void OnConfirmDeleteFriend(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_contactPeerId))
+        {
+            return;
+        }
+        try
+        {
+            ChatCore.DeleteFriend(_contactPeerId);
+            DeleteFriendPanel.Visibility = Visibility.Collapsed;
+            DeleteFriendStatus.Text = "";
+            ShowPlaceholderPane();
+            RefreshLists();
+        }
+        catch (Exception ex)
+        {
+            DeleteFriendStatus.Text = ex.Message;
         }
     }
 
@@ -520,10 +700,15 @@ public sealed partial class HomeWindow : Window
         {
             contactIcon.Foreground = Brush(_nav == HomeNav.Contacts ? "#07C160" : "#7A7A7A");
         }
+        if (GroupNavButton.Content is FontIcon groupIcon)
+        {
+            groupIcon.Foreground = Brush(_nav == HomeNav.Groups ? "#07C160" : "#7A7A7A");
+        }
         if (LanNavButton.Content is FontIcon lanIcon)
         {
             lanIcon.Foreground = Brush(_nav == HomeNav.Lan ? "#07C160" : "#7A7A7A");
         }
+        ToolTipService.SetToolTip(AddButton, _nav == HomeNav.Groups ? "创建群组" : "添加好友");
     }
 
     private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
@@ -533,15 +718,6 @@ public sealed partial class HomeWindow : Window
         try
         {
             var path = ChatCore.GetLogPath();
-            if (!File.Exists(path))
-            {
-                var directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-                File.WriteAllText(path, "");
-            }
             Process.Start(new ProcessStartInfo
             {
                 FileName = path,
@@ -557,6 +733,14 @@ public sealed partial class HomeWindow : Window
     {
         NameBox.Text = _displayName;
         SettingsStatus.Text = "";
+        try
+        {
+            BlockStrangerBox.IsChecked = ChatCore.GetSetting("block_stranger_message") == "1";
+        }
+        catch (Exception)
+        {
+            BlockStrangerBox.IsChecked = false;
+        }
         SettingsPanel.Visibility = Visibility.Visible;
         NameBox.Focus(FocusState.Programmatic);
     }
@@ -573,6 +757,8 @@ public sealed partial class HomeWindow : Window
         {
             var name = (NameBox.Text ?? "").Trim();
             ChatCore.SetDisplayName(name);
+            ChatCore.SetSetting("block_stranger_message",
+                BlockStrangerBox.IsChecked == true ? "1" : "0");
             ApplyDisplayName(name);
             SettingsStatus.Text = "";
             SettingsPanel.Visibility = Visibility.Collapsed;
@@ -591,9 +777,85 @@ public sealed partial class HomeWindow : Window
 
     private void OnToggleAddFriend(object sender, RoutedEventArgs e)
     {
+        if (_nav == HomeNav.Groups)
+        {
+            OpenCreateGroup();
+            return;
+        }
         AddFriendStatus.Text = "";
         AddFriendPanel.Visibility = Visibility.Visible;
         FriendIdBox.Focus(FocusState.Programmatic);
+    }
+
+    private void OpenCreateGroup()
+    {
+        _fillingGroupFriends = true;
+        _groupSelection.Clear();
+        _groupFriends.Clear();
+        try
+        {
+            foreach (var friend in ChatCore.GetFriends())
+            {
+                var title = string.IsNullOrEmpty(friend.DisplayName) ? friend.FriendId : friend.DisplayName;
+                _groupFriends.Add(new SessionItem(friend.FriendId, title, friend.FriendId, ""));
+            }
+        }
+        catch (Exception ex)
+        {
+            _fillingGroupFriends = false;
+            CreateGroupStatus.Text = ex.Message;
+            CreateGroupPanel.Visibility = Visibility.Visible;
+            return;
+        }
+        _fillingGroupFriends = false;
+        CreateGroupStatus.Text = _groupFriends.Count < 2 ? "好友不足，至少需要 2 位好友" : "";
+        CreateGroupPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnGroupFriendChecked(object sender, RoutedEventArgs e)
+    {
+        if (_fillingGroupFriends || sender is not CheckBox box || box.Tag is not string id)
+        {
+            return;
+        }
+        _groupSelection.Add(id);
+    }
+
+    private void OnGroupFriendUnchecked(object sender, RoutedEventArgs e)
+    {
+        if (_fillingGroupFriends || sender is not CheckBox box || box.Tag is not string id)
+        {
+            return;
+        }
+        _groupSelection.Remove(id);
+    }
+
+    private void OnCancelCreateGroup(object sender, RoutedEventArgs e)
+    {
+        CreateGroupPanel.Visibility = Visibility.Collapsed;
+        CreateGroupStatus.Text = "";
+        _groupSelection.Clear();
+    }
+
+    private void OnCreateGroup(object sender, RoutedEventArgs e)
+    {
+        if (_groupSelection.Count < 2)
+        {
+            CreateGroupStatus.Text = "至少勾选2个人";
+            return;
+        }
+        try
+        {
+            ChatCore.CreateGroup(string.Join(",", _groupSelection));
+            CreateGroupStatus.Text = "";
+            CreateGroupPanel.Visibility = Visibility.Collapsed;
+            _groupSelection.Clear();
+            RefreshLists();
+        }
+        catch (Exception ex)
+        {
+            CreateGroupStatus.Text = ex.Message;
+        }
     }
 
     private void OnCancelAddFriend(object sender, RoutedEventArgs e)
@@ -637,11 +899,212 @@ public sealed partial class HomeWindow : Window
             ShowContactProfile(item);
             return;
         }
+        if (_nav == HomeNav.Groups)
+        {
+            ShowGroupProfile(item);
+            return;
+        }
         if (_nav != HomeNav.Chats)
         {
             return;
         }
         OpenChat(item.PeerId, item.Title);
+    }
+
+    private void OnChatContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnInputContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not TextBox box || !box.IsEnabled)
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(box.SelectedText))
+        {
+            ShowPasteFlyout(box, e);
+            return;
+        }
+        ShowCopyFlyout(box, e, box.SelectedText);
+    }
+
+    private void OnMessageContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not TextBlock block || string.IsNullOrEmpty(block.SelectedText))
+        {
+            return;
+        }
+        ShowCopyFlyout(block, e, block.SelectedText);
+    }
+
+    private void ShowCopyFlyout(FrameworkElement target, ContextRequestedEventArgs e, string text)
+    {
+        var copy = new MenuFlyoutItem { Text = "复制" };
+        copy.Click += (_, _) =>
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+        };
+        ShowMenuFlyout(target, e, copy);
+    }
+
+    private void ShowPasteFlyout(TextBox box, ContextRequestedEventArgs e)
+    {
+        var paste = new MenuFlyoutItem { Text = "粘贴" };
+        paste.Click += async (_, _) => await PasteIntoChatAsync(box);
+        ShowMenuFlyout(box, e, paste);
+    }
+
+    private void ShowMenuFlyout(FrameworkElement target, ContextRequestedEventArgs e, MenuFlyoutItem item)
+    {
+        if (!e.TryGetPosition(target, out var point))
+        {
+            point = new Point(0, 0);
+        }
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(item);
+        flyout.Opened += (_, _) => ForceArrowCursor();
+        flyout.Closed += (_, _) => ForceArrowCursor();
+        flyout.ShowAt(target, point);
+        ForceArrowCursor();
+    }
+
+    private void ForceArrowCursor()
+    {
+        SetArrowCursor();
+        DispatcherQueue.TryEnqueue(SetArrowCursor);
+        var ticks = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += (_, _) =>
+        {
+            SetArrowCursor();
+            ticks++;
+            if (ticks >= 30)
+            {
+                timer.Stop();
+            }
+        };
+        timer.Start();
+    }
+
+    private static void SetArrowCursor()
+    {
+        const int arrowCursor = 32512;
+        var cursor = LoadCursor(IntPtr.Zero, arrowCursor);
+        if (cursor != IntPtr.Zero)
+        {
+            SetCursor(cursor);
+        }
+    }
+
+    private async void OnInputPaste(object sender, TextControlPasteEventArgs e)
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (!content.Contains(StandardDataFormats.Bitmap) &&
+                !content.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+            e.Handled = true;
+            if (sender is TextBox box)
+            {
+                await PasteIntoChatAsync(box);
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task PasteIntoChatAsync(TextBox box)
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (content.Contains(StandardDataFormats.Bitmap))
+            {
+                await SendClipboardImageAsync(content);
+                return;
+            }
+            if (content.Contains(StandardDataFormats.StorageItems))
+            {
+                var items = await content.GetStorageItemsAsync();
+                foreach (var item in items)
+                {
+                    if (item is StorageFile file && IsImageFile(file.Name))
+                    {
+                        await SendChatFileAsync(file.Path);
+                        return;
+                    }
+                }
+            }
+            box.PasteFromClipboard();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task SendClipboardImageAsync(DataPackageView content)
+    {
+        var streamRef = await content.GetBitmapAsync();
+        using var input = await streamRef.OpenReadAsync();
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        var pixels = await decoder.GetPixelDataAsync();
+        using var output = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+        encoder.SetPixelData(decoder.BitmapPixelFormat, decoder.BitmapAlphaMode,
+            decoder.PixelWidth, decoder.PixelHeight, decoder.DpiX, decoder.DpiY,
+            pixels.DetachPixelData());
+        await encoder.FlushAsync();
+        output.Seek(0);
+        var reader = new DataReader(output);
+        await reader.LoadAsync((uint)output.Size);
+        var bytes = new byte[output.Size];
+        reader.ReadBytes(bytes);
+        await SendChatBytesAsync("paste.png", bytes);
+    }
+
+    private async Task SendChatFileAsync(string path)
+    {
+        if (string.IsNullOrEmpty(_selectedPeerId) || string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+        var peerId = _selectedPeerId;
+        await Task.Run(() => ChatCore.SendFile(peerId, path));
+        LoadMessages(peerId);
+        RefreshLists();
+    }
+
+    private async Task SendChatBytesAsync(string filename, byte[] bytes)
+    {
+        if (string.IsNullOrEmpty(_selectedPeerId) || bytes.Length == 0)
+        {
+            return;
+        }
+        var peerId = _selectedPeerId;
+        await Task.Run(() => ChatCore.SendBytes(peerId, filename, bytes));
+        LoadMessages(peerId);
+        RefreshLists();
+    }
+
+    private static bool IsImageFile(string name)
+    {
+        var ext = Path.GetExtension(name);
+        return ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".webp", StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnSend(object sender, RoutedEventArgs e)
@@ -686,20 +1149,28 @@ public sealed partial class HomeWindow : Window
                 _allSessions.Add(new SessionItem(user.ClientId, title, user.ClientId, ""));
             }
         }
+        else if (_nav == HomeNav.Groups)
+        {
+            foreach (var group in ChatCore.GetGroups())
+            {
+                var title = string.IsNullOrEmpty(group.Title) ? group.GroupId : group.Title;
+                _allSessions.Add(new SessionItem(group.GroupId, title, group.Members, ""));
+            }
+        }
         else
         {
             foreach (var conversation in ChatCore.GetConversations())
             {
                 var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
                 _allSessions.Add(new SessionItem(
-                    conversation.PeerId,
+                    conversation.Obj,
                     conversation.Title,
                     preview,
                     FormatListTime(conversation.UpdatedAtMs)));
             }
         }
         ApplyFilter();
-        if (!string.IsNullOrEmpty(_selectedPeerId))
+        if (_nav == HomeNav.Chats && !string.IsNullOrEmpty(_selectedPeerId))
         {
             LoadMessages(_selectedPeerId);
         }
@@ -734,6 +1205,7 @@ public sealed partial class HomeWindow : Window
 
     private void OpenChat(string peerId, string title)
     {
+        ChatCore.EnsureSession(peerId);
         ShowChatPane();
         _selectedPeerId = peerId;
         ChatTitle.Text = title;
@@ -857,17 +1329,87 @@ public sealed partial class HomeWindow : Window
         }
     }
 
-    private void OnOpenChatFile(object sender, RoutedEventArgs e)
+    private void OnImageDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) =>
+        OnMediaDoubleTapped(sender, e);
+
+    private void OnImageContextRequested(UIElement sender, ContextRequestedEventArgs e) =>
+        OnMediaContextRequested(sender, e);
+
+    private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) =>
+        OnMediaDoubleTapped(sender, e);
+
+    private void OnVideoContextRequested(UIElement sender, ContextRequestedEventArgs e) =>
+        OnMediaContextRequested(sender, e);
+
+    private void OnFileDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) =>
+        OnMediaDoubleTapped(sender, e);
+
+    private void OnFileContextRequested(UIElement sender, ContextRequestedEventArgs e) =>
+        OnMediaContextRequested(sender, e);
+
+    private static void OnMediaDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (sender is not Button button || button.Tag is not string path || !File.Exists(path))
+        if (sender is not FrameworkElement element || element.Tag is not string path || !File.Exists(path))
         {
             return;
         }
-        Process.Start(new ProcessStartInfo
+        OpenChatMedia(path);
+        e.Handled = true;
+    }
+
+    private void OnMediaContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not FrameworkElement element || element.Tag is not string path || !File.Exists(path))
         {
-            FileName = path,
-            UseShellExecute = true,
-        });
+            return;
+        }
+        var openLocation = new MenuFlyoutItem { Text = "打开文件位置" };
+        openLocation.Click += (_, _) => OpenChatMediaLocation(path);
+        ShowMenuFlyout(element, e, openLocation);
+    }
+
+    private static void OpenChatMedia(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "openwith.exe",
+                    Arguments = $"\"{path}\"",
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private static void OpenChatMediaLocation(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{path}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static string FormatListTime(long timeMs)
@@ -918,6 +1460,7 @@ public sealed partial class HomeWindow : Window
     {
         Chats,
         Contacts,
+        Groups,
         Lan,
     }
 
@@ -998,7 +1541,6 @@ public sealed partial class HomeWindow : Window
                 }
                 if (kind == "video")
                 {
-                    MediaSource = MediaSource.CreateFromUri(new Uri(path));
                     VideoVisibility = Visibility.Visible;
                     return;
                 }
@@ -1025,6 +1567,5 @@ public sealed partial class HomeWindow : Window
         public string FileLabel { get; private set; }
         public string FilePath { get; private set; }
         public ImageSource? ImageSource { get; private set; }
-        public MediaSource? MediaSource { get; private set; }
     }
 }

@@ -18,8 +18,8 @@ CLIENT_CORE_API int ClientCoreCreate(const char* connect_host, const char* serve
                                      const char* broadcast_type, ClientCoreBusinessFn fn,
                                      void* user);
 
-/* 发送一条业务消息。payload 原样交给对端，由对端业务层解码。成功返回 0。 */
-CLIENT_CORE_API int ClientCoreSend(const uint8_t* data, uint32_t size);
+/* 向 peer_id 发送一条业务消息。payload 原样交给对端，由对端业务层解码。成功返回 0。 */
+CLIENT_CORE_API int ClientCoreSend(const char* peer_id, const uint8_t* data, uint32_t size);
 
 /* 把最近一次错误写成 UTF-8 字符串。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreLastError(char* buffer, int capacity);

@@ -10,37 +10,55 @@
 
 // 当前登录账号的库。保存好友、通讯记录、历史消息和设置。
 class AccountDb {
- public:
-  static AccountDb& GetInstance();
+public:
+  static AccountDb &GetInstance();
 
-  AccountDb(const AccountDb&) = delete;
-  AccountDb& operator=(const AccountDb&) = delete;
+  AccountDb(const AccountDb &) = delete;
+  AccountDb &operator=(const AccountDb &) = delete;
 
-  bool Open(const std::string& dir, std::string& error);
+  bool Open(const std::string &dir, std::string &error);
   void Close();
   bool IsOpen() const;
 
-  bool AddFriend(const std::string& friend_id, const std::string& display_name,
-                  std::int64_t now_ms, std::string& error);
-  bool ListFriends(ChatFriend* items, int capacity, int* total, std::string& error);
-  bool ListConversations(ChatConversation* items, int capacity, int* total, std::string& error);
-  bool AddMessage(const std::string& peer_id, const std::string& sender_id, const std::string& body,
-                   const std::string& preview, std::int64_t now_ms, std::string& error);
-  bool ListMessages(const std::string& peer_id, ChatMessage* items, int capacity, int* total,
-                     std::string& error);
-  bool SetSetting(const std::string& key, const std::string& value, std::int64_t now_ms,
-                  std::string& error);
-  bool GetSetting(const std::string& key, std::string& value, std::string& error);
+  bool AddFriend(const std::string &friend_id, const std::string &display_name,
+                 std::string &error);
+  bool DeleteFriend(const std::string &friend_id, std::string &error);
+  bool ListFriends(ChatFriend *items, int capacity, int *total,
+                   std::string &error);
+  bool ListConversations(ChatConversation *items, int capacity, int *total,
+                         std::string &error);
+  bool EnsureSession(const std::string &obj, std::string &error);
+  bool AddMessage(const std::string &obj, const std::string &sender_id,
+                  const std::string &body, std::int64_t now_ms,
+                  std::string &error);
+  bool ListMessages(const std::string &obj, ChatMessage *items, int capacity,
+                    int *total, std::string &error);
+  bool SetSetting(const std::string &key, const std::string &value,
+                  std::string &error);
+  bool GetSetting(const std::string &key, std::string &value,
+                  std::string &error);
+  bool HasFriend(const std::string &friend_id, bool *found, std::string &error);
+  bool AddGroup(const std::string &group_id, const std::string &title,
+                const std::string &members, std::string &error);
+  bool GetGroup(const std::string &group_id, ChatGroup *group, bool *found,
+                std::string &error);
+  bool SetGroupTitle(const std::string &group_id, const std::string &title,
+                     std::string &error);
+  bool DeleteGroup(const std::string &group_id, std::string &error);
+  bool ListGroups(ChatGroup *items, int capacity, int *total,
+                  std::string &error);
 
- private:
+private:
   class Statement {
-   public:
+  public:
     Statement() = default;
-    explicit Statement(sqlite3_stmt* stmt) : stmt_(stmt) {}
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-    Statement(Statement&& other) noexcept : stmt_(other.stmt_) { other.stmt_ = nullptr; }
-    Statement& operator=(Statement&& other) noexcept {
+    explicit Statement(sqlite3_stmt *stmt) : stmt_(stmt) {}
+    Statement(const Statement &) = delete;
+    Statement &operator=(const Statement &) = delete;
+    Statement(Statement &&other) noexcept : stmt_(other.stmt_) {
+      other.stmt_ = nullptr;
+    }
+    Statement &operator=(Statement &&other) noexcept {
       if (this != &other) {
         sqlite3_finalize(stmt_);
         stmt_ = other.stmt_;
@@ -50,23 +68,24 @@ class AccountDb {
     }
     ~Statement() { sqlite3_finalize(stmt_); }
 
-    sqlite3_stmt* Get() const { return stmt_; }
+    sqlite3_stmt *Get() const { return stmt_; }
 
-   private:
-    sqlite3_stmt* stmt_ = nullptr;
+  private:
+    sqlite3_stmt *stmt_ = nullptr;
   };
 
   AccountDb() = default;
   ~AccountDb();
 
-  static void CopyText(char* dest, std::size_t capacity, const unsigned char* text);
-  bool Prepare(const char* sql, Statement& out, std::string& error);
-  bool Exec(const char* sql, std::string& error);
+  static void CopyText(char *dest, std::size_t capacity,
+                       const unsigned char *text);
+  bool Prepare(const char *sql, Statement &out, std::string &error);
+  bool Exec(const char *sql, std::string &error);
   void CloseDb();
-  bool OpenDb(const std::string& path, const char* schema, std::string& error);
+  bool OpenDb(const std::string &path, const char *schema, std::string &error);
 
   mutable std::mutex mu_;
-  sqlite3* db_ = nullptr;
+  sqlite3 *db_ = nullptr;
 };
 
 #endif

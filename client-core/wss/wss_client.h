@@ -18,6 +18,15 @@
 #include <string>
 #include <thread>
 
+struct PeerInfo {
+  std::string client_id;
+  bool online = false;
+  std::string ipv4;
+  unsigned short ipv4_port = 0;
+  std::string ipv6;
+  unsigned short ipv6_port = 0;
+};
+
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;
 namespace net = boost::asio;
@@ -38,7 +47,10 @@ public:
              const std::string& client_id, const std::string& display_name);
 
   void SetBusinessHandler(std::function<void(const std::string& payload)> handler);
+  void SetPeerInfoHandler(std::function<void(const PeerInfo& info)> handler);
   void SendBusiness(std::string payload);
+  void SendRelay(const std::string& target_id, std::string payload);
+  PeerInfo QueryPeer(const std::string& client_id);
 
   // UDP 心跳应答里的公网地址。
   void SetPublicAddress(const std::string& ip, unsigned short port);
@@ -91,6 +103,13 @@ private:
 
   std::mutex business_mu_;
   std::function<void(const std::string&)> business_handler_;
+  std::function<void(const PeerInfo&)> peer_info_handler_;
+
+  std::mutex query_mu_;
+  std::condition_variable query_cv_;
+  std::string query_id_;
+  bool query_finished_ = false;
+  PeerInfo query_info_;
 
   std::mutex login_mu_;
   std::condition_variable login_cv_;

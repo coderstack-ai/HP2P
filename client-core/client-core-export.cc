@@ -1,6 +1,7 @@
 #include "client-core-export.h"
 
 #include "ipv6_server.h"
+#include "msg.h"
 #include "mul.h"
 #include "udp_client.h"
 #include "wss_client.h"
@@ -39,18 +40,22 @@ extern "C" int ClientCoreCreate(const char* connect_host, const char* server_nam
       throw std::runtime_error("missing host or client id");
     }
     if (!fn) {
-      WssClient::GetInstance().SetBusinessHandler(nullptr);
+      Msg::GetInstance().SetBusinessHandler(nullptr);
     } else {
-      WssClient::GetInstance().SetBusinessHandler(
+      Msg::GetInstance().SetBusinessHandler(
           [fn, user](const std::string& payload) {
             fn(reinterpret_cast<const std::uint8_t*>(payload.data()),
                static_cast<std::uint32_t>(payload.size()), user);
           });
     }
+    WssClient::GetInstance().SetBusinessHandler(
+        [](const std::string& payload) { Msg::GetInstance().OnBusiness(payload); });
+    Msg::GetInstance().Start(client_id);
     Ipv6Server::GetInstance().Start();
     const char* name = (server_name && server_name[0] != '\0') ? server_name : connect_host;
     Mul::GetInstance().Start(client_id, display_name ? display_name : "",
-                             broadcast_type ? broadcast_type : "", name);
+                             broadcast_type ? broadcast_type : "", name,
+                             Msg::GetInstance().LanPort());
     UdpClient::GetInstance().Start(connect_host);
     WssClient::GetInstance().Start(connect_host, name, client_id, display_name ? display_name : "");
     SetLastError("");
@@ -93,16 +98,21 @@ extern "C" int ClientCoreGetLanUsers(ClientLanUser* items, int capacity, int* to
   return 0;
 }
 
-extern "C" int ClientCoreSend(const std::uint8_t* data, std::uint32_t size) {
+extern "C" int ClientCoreSend(const char* peer_id, const std::uint8_t* data, std::uint32_t size) {
   try {
+    if (!peer_id || peer_id[0] == '\0') {
+      throw std::runtime_error("missing peer id");
+    }
     if (!data && size > 0) {
       throw std::runtime_error("missing payload");
     }
     const std::string payload(size == 0 ? std::string()
                                         : std::string(reinterpret_cast<const char*>(data), size));
-    WssClient::GetInstance().SendBusiness(payload);
+    Msg::GetInstance().Send(peer_id, payload);
+    SetLastError("");
   } catch (const std::exception& ex) {
     LOG_ERROR("{}", ex.what());
+    SetLastError(ex.what());
     return 1;
   }
   return 0;

@@ -5,6 +5,7 @@
 #include <boost/asio/ip/tcp.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
 
@@ -18,6 +19,7 @@ public:
 
   // 没有可用地址或已经启动时直接返回。
   void Start();
+  void SetAcceptHandler(std::function<void(boost::asio::ip::tcp::socket)> handler);
 
 private:
   Ipv6Server();
@@ -30,6 +32,7 @@ private:
   boost::asio::io_context ioc_;
   boost::asio::ip::tcp::acceptor acceptor_;
   std::thread worker_;
+  std::function<void(boost::asio::ip::tcp::socket)> accept_handler_;
   std::atomic<bool> running_{false};
   bool closing_ = false;
 };

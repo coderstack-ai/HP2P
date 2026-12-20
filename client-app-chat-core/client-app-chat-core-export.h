@@ -23,8 +23,6 @@ typedef struct ChatFriend {
   char friend_id[16];
   char name[128];
   char display_name[128];
-  int64_t added_at_ms;
-  int64_t updated_at_ms;
 } ChatFriend;
 
 typedef struct ChatLanUser {
@@ -33,7 +31,7 @@ typedef struct ChatLanUser {
 } ChatLanUser;
 
 typedef struct ChatConversation {
-  char peer_id[16];
+  char obj[32];
   char title[128];
   char last_message[256];
   int64_t updated_at_ms;
@@ -49,11 +47,17 @@ typedef struct ChatUsername {
 } ChatUsername;
 
 typedef struct ChatMessage {
-  char peer_id[16];
+  char obj[32];
   char sender_id[16];
   char body[2048];
   int64_t sent_at_ms;
 } ChatMessage;
+
+typedef struct ChatGroup {
+  char group_id[32];
+  char title[128];
+  char members[512];
+} ChatGroup;
 
 #pragma pack(pop)
 
@@ -87,8 +91,11 @@ CHAT_CORE_API int ChatCoreSetSetting(const char* key, const char* value);
 /* 读取日志文件路径。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetLogPath(char* buffer, int capacity);
 
-/* 给当前登录账号添加好友，并建立一条通讯记录。成功返回 0。 */
+/* 给当前登录账号添加好友。成功返回 0。 */
 CHAT_CORE_API int ChatCoreAddFriend(const char* friend_id, const char* display_name);
+
+/* 删除好友，并去掉对应会话和消息。成功返回 0。 */
+CHAT_CORE_API int ChatCoreDeleteFriend(const char* friend_id);
 
 /* items 可容纳 capacity 条。total 返回实际条数。capacity 为 0 时只查询条数。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetFriends(ChatFriend* items, int capacity, int* total);
@@ -98,15 +105,34 @@ CHAT_CORE_API int ChatCoreGetLanUsers(ChatLanUser* items, int capacity, int* tot
 
 CHAT_CORE_API int ChatCoreGetConversations(ChatConversation* items, int capacity, int* total);
 
+/* 打开聊天时确保会话存在。成功返回 0。 */
+CHAT_CORE_API int ChatCoreEnsureSession(const char* obj);
+
 /* 向好友发送一条消息，并写入当前账号的本地数据库。成功返回 0。 */
 CHAT_CORE_API int ChatCoreSendMessage(const char* peer_id, const char* body);
 
 /* 向好友发送图片、视频或文件。file_path 为本地文件路径。成功返回 0。 */
 CHAT_CORE_API int ChatCoreSendFile(const char* peer_id, const char* file_path);
 
+/* 保存并发送一段文件内容。filename 用来判断文件类型。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSendBytes(const char* peer_id, const char* filename,
+                                    const uint8_t* data, int size);
+
 /* 读取与某个好友的历史消息，按时间从早到晚。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetMessages(const char* peer_id, ChatMessage* items, int capacity,
                                       int* total);
+
+/* 创建群组。member_ids 为逗号分隔的好友 id，至少 2 个。成功返回 0。 */
+CHAT_CORE_API int ChatCoreCreateGroup(const char* member_ids);
+
+/* 读取当前账号的群组。成功返回 0。 */
+CHAT_CORE_API int ChatCoreGetGroups(ChatGroup* items, int capacity, int* total);
+
+/* 设置群名称。只有创建者可以修改。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetGroupTitle(const char* group_id, const char* title);
+
+/* 删除群组，并去掉对应会话和消息。只有创建者可以删除。成功返回 0。 */
+CHAT_CORE_API int ChatCoreDeleteGroup(const char* group_id);
 
 /* 把最近一次错误写成 UTF-8 字符串。成功返回 0。 */
 CHAT_CORE_API int ChatCoreLastError(char* buffer, int capacity);

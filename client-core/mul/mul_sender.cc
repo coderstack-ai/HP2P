@@ -38,7 +38,7 @@ void MulSender::StopWorker() {
 
 void MulSender::Start(const std::string& group, unsigned short port, const std::string& client_id,
                       const std::string& display_name, const std::string& broadcast_type,
-                      const std::string& server_name) {
+                      const std::string& server_name, unsigned short msg_port) {
   if (client_id.empty()) {
     throw std::runtime_error("client id is empty");
   }
@@ -48,6 +48,7 @@ void MulSender::Start(const std::string& group, unsigned short port, const std::
     display_name_ = display_name;
     broadcast_type_ = broadcast_type;
     server_name_ = server_name;
+    msg_port_ = msg_port;
   }
   if (running_.exchange(true)) {
     return;
@@ -119,6 +120,7 @@ void MulSender::Announce() {
     body["name"] = display_name_;
     body["type"] = broadcast_type_;
     body["server"] = server_name_;
+    body["port"] = msg_port_;
     payload = packet_header_ + body.dump();
   }
   try {

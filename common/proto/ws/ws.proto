@@ -20,6 +20,11 @@ enum MessageType {
   // payload 不在 server-core 解码。
   MESSAGE_TYPE_BUSINESS = 5;
   MESSAGE_TYPE_ERROR = 6;
+  // 查询对端是否在线，以及对方上报的地址。
+  MESSAGE_TYPE_PEER_QUERY = 7;
+  MESSAGE_TYPE_PEER_INFO = 8;
+  // 直连失败后由服务器转发给目标客户端。
+  MESSAGE_TYPE_RELAY = 9;
 }
 
 message Login {
@@ -51,4 +56,22 @@ message HeartbeatAck {
 
 message Error {
   string message = 1;
+}
+
+message PeerQuery {
+  string client_id = 1;
+}
+
+message PeerInfo {
+  string client_id = 1;
+  bool online = 2;
+  string ipv4 = 3;
+  uint32 ipv4_port = 4;
+  string ipv6 = 5;
+  uint32 ipv6_port = 6;
+}
+
+message Relay {
+  string target_id = 1;
+  bytes payload = 2;
 }

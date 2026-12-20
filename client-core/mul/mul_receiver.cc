@@ -127,11 +127,11 @@ void MulReceiver::OnReceive(const boost::system::error_code& ec, std::size_t byt
 
   const auto from = remote_.address().to_string() + ":" + std::to_string(remote_.port());
   LOG_INFO("{} mul", from);
-  HandlePayload(std::string(buffer_.data(), bytes));
+  HandlePayload(std::string(buffer_.data(), bytes), remote_.address().to_string());
   DoReceive();
 }
 
-void MulReceiver::HandlePayload(const std::string& payload) {
+void MulReceiver::HandlePayload(const std::string& payload, const std::string& ipv4) {
   if (payload.rfind(packet_header_, 0) != 0) {
     return;
   }
@@ -160,9 +160,18 @@ void MulReceiver::HandlePayload(const std::string& payload) {
       server_name != server_name_) {
     return;
   }
+  unsigned short msg_port = 0;
+  if (body.contains("port") && body["port"].is_number()) {
+    const auto port = body["port"].get<int>();
+    if (port > 0 && port <= 65535) {
+      msg_port = static_cast<unsigned short>(port);
+    }
+  }
   MulClient& user = users_[client_id];
   user.client_id = client_id;
   user.display_name = display_name;
+  user.ipv4 = ipv4;
+  user.msg_port = msg_port;
   user.seen_at_ms = NowMs();
 }
 

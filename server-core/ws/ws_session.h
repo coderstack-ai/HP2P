@@ -28,6 +28,7 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 
   void Run();
   void RequestClose(std::string reason);
+  void Send(std::string message);
 
  private:
   void OnRun();

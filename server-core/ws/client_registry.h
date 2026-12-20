@@ -32,7 +32,8 @@ class ClientRegistry {
   void SetOnOffline(ClientCallback callback);
 
   // 同一 client_id 已经在线时拒绝登记。失败时返回 0。
-  std::uint64_t Add(ClientInfo info, std::function<void(std::string)> request_close);
+  std::uint64_t Add(ClientInfo info, std::function<void(std::string)> request_close,
+                    std::function<void(std::string)> send);
   void Touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
              const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
              std::uint16_t ipv6_port);
@@ -40,12 +41,15 @@ class ClientRegistry {
   void CloseAll();
 
   std::vector<ClientInfo> List() const;
+  bool Find(const std::string& client_id, ClientInfo* info) const;
+  bool Send(const std::string& client_id, std::string message);
 
  private:
   struct Record {
     ClientInfo info;
     std::uint64_t token = 0;
     std::function<void(std::string)> request_close;
+    std::function<void(std::string)> send;
   };
 
   mutable std::mutex mutex_;

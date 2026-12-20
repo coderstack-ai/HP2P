@@ -162,6 +162,10 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
           if (const auto self = weak.lock()) {
             self->RequestClose(std::move(reason));
           }
+        }, [weak = weak_from_this()](std::string message) {
+          if (const auto self = weak.lock()) {
+            self->Send(std::move(message));
+          }
         });
     if (token == 0) {
       hybrid::p2p::LoginAck ack;
@@ -222,10 +226,68 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     WsServer::GetInstance().DeliverBusiness(client_id_, envelope.payload());
     return;
   }
+  case hybrid::p2p::MESSAGE_TYPE_PEER_QUERY: {
+    if (!identified_) {
+      BeginClose("login required");
+      return;
+    }
+    hybrid::p2p::PeerQuery query;
+    if (!query.ParseFromString(envelope.payload()) || query.client_id().empty()) {
+      BeginClose("invalid peer query");
+      return;
+    }
+    hybrid::p2p::PeerInfo info;
+    info.set_client_id(query.client_id());
+    ClientInfo peer;
+    if (registry_->Find(query.client_id(), &peer) && peer.online) {
+      info.set_online(true);
+      info.set_ipv4(peer.ipv4);
+      info.set_ipv4_port(peer.ipv4_port);
+      info.set_ipv6(peer.ipv6);
+      info.set_ipv6_port(peer.ipv6_port);
+      ClientInfo self;
+      if (registry_->Find(client_id_, &self)) {
+        hybrid::p2p::PeerInfo notify;
+        notify.set_client_id(client_id_);
+        notify.set_online(true);
+        notify.set_ipv4(self.ipv4);
+        notify.set_ipv4_port(self.ipv4_port);
+        notify.set_ipv6(self.ipv6);
+        notify.set_ipv6_port(self.ipv6_port);
+        registry_->Send(query.client_id(),
+                        EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, notify));
+      }
+    }
+    Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, info));
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_RELAY: {
+    if (!identified_) {
+      BeginClose("login required");
+      return;
+    }
+    hybrid::p2p::Relay relay;
+    if (!relay.ParseFromString(envelope.payload()) || relay.target_id().empty()) {
+      BeginClose("invalid relay");
+      return;
+    }
+    registry_->Send(relay.target_id(),
+                    EncodePayload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, relay.payload()));
+    return;
+  }
   default:
     BeginClose("unsupported message");
     return;
   }
+}
+
+void WsSession::Send(std::string message) {
+  net::post(ws_.get_executor(),
+            [self = shared_from_this(), message = std::move(message)] {
+              if (!self->closing_) {
+                self->Enqueue(std::move(message));
+              }
+            });
 }
 
 void WsSession::Enqueue(std::string message) {

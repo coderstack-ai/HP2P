@@ -18,6 +18,8 @@
 struct MulClient {
   std::string client_id;
   std::string display_name;
+  std::string ipv4;
+  unsigned short msg_port = 0;
   std::int64_t seen_at_ms = 0;
 };
 
@@ -42,7 +44,7 @@ private:
   void DoReceive();
   void OnReceive(const boost::system::error_code& ec, std::size_t bytes);
   void FailStart(const char* what, const boost::system::error_code& ec);
-  void HandlePayload(const std::string& payload);
+  void HandlePayload(const std::string& payload, const std::string& ipv4);
   void ExpireUsers(std::int64_t now_ms);
   std::int64_t NowMs() const;
   bool IsClientId(const std::string& id) const;

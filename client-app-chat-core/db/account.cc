@@ -85,28 +85,29 @@ bool AccountDb::Open(const std::string &dir, std::string &error) {
   }
   const auto path = std::filesystem::path(dir) / "account.db";
   const char *schema = "CREATE TABLE IF NOT EXISTS friend ("
-                       "  id TEXT PRIMARY KEY,"
+                       "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                       "  account TEXT NOT NULL UNIQUE,"
                        "  name TEXT NOT NULL,"
-                       "  display_name TEXT NOT NULL,"
-                       "  added_at_ms INTEGER NOT NULL,"
-                       "  updated_at_ms INTEGER NOT NULL);"
-                       "CREATE TABLE IF NOT EXISTS conversation ("
-                       "  peer_id TEXT PRIMARY KEY,"
+                       "  display_name TEXT NOT NULL);"
+                       "CREATE TABLE IF NOT EXISTS chat_group ("
+                       "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                       "  group_id TEXT NOT NULL UNIQUE,"
                        "  title TEXT NOT NULL,"
-                       "  last_message TEXT NOT NULL,"
-                       "  updated_at_ms INTEGER NOT NULL);"
+                       "  members TEXT NOT NULL);"
+                       "CREATE TABLE IF NOT EXISTS session ("
+                       "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                       "  obj TEXT NOT NULL UNIQUE);"
                        "CREATE TABLE IF NOT EXISTS message ("
                        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                       "  peer_id TEXT NOT NULL,"
+                       "  obj TEXT NOT NULL,"
                        "  sender_id TEXT NOT NULL,"
                        "  body TEXT NOT NULL,"
                        "  sent_at_ms INTEGER NOT NULL);"
-                       "CREATE INDEX IF NOT EXISTS message_peer ON "
-                       "message(peer_id, sent_at_ms);"
+                       "CREATE INDEX IF NOT EXISTS message_obj ON "
+                       "message(obj, sent_at_ms);"
                        "CREATE TABLE IF NOT EXISTS setting ("
                        "  key TEXT PRIMARY KEY,"
-                       "  value TEXT NULL,"
-                       "  updated_at_ms INTEGER NOT NULL);"
+                       "  value TEXT NULL);"
                        "CREATE INDEX IF NOT EXISTS setting_key ON "
                        "setting(key);";
   return OpenDb(path.string(), schema, error);
@@ -123,8 +124,31 @@ bool AccountDb::IsOpen() const {
 }
 
 bool AccountDb::AddFriend(const std::string &friend_id,
-                          const std::string &display_name, std::int64_t now_ms,
-                          std::string &error) {
+                          const std::string &display_name, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("INSERT INTO friend (account, name, display_name) "
+               "VALUES (?, ?, ?) ON CONFLICT(account) DO "
+               "UPDATE SET display_name = excluded.display_name",
+               statement, error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, friend_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 2, friend_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 3, display_name.c_str(), -1,
+                    SQLITE_TRANSIENT);
+  if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  return true;
+}
+
+bool AccountDb::DeleteFriend(const std::string &friend_id, std::string &error) {
   std::lock_guard<std::mutex> lock(mu_);
   if (db_ == nullptr) {
     error = "数据库未打开";
@@ -134,18 +158,13 @@ bool AccountDb::AddFriend(const std::string &friend_id,
     return false;
   }
   Statement friend_statement(nullptr);
-  Statement conversation_statement(nullptr);
+  Statement session_statement(nullptr);
+  Statement message_statement(nullptr);
   const bool prepared =
-      Prepare("INSERT INTO friend (id, name, display_name, added_at_ms, "
-              "updated_at_ms) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE "
-              "SET display_name = excluded.display_name, "
-              "updated_at_ms = excluded.updated_at_ms",
-              friend_statement, error) &&
-      Prepare("INSERT INTO conversation (peer_id, title, last_message, "
-              "updated_at_ms) "
-              "VALUES (?, ?, '', ?) ON CONFLICT(peer_id) DO UPDATE SET "
-              "title = excluded.title",
-              conversation_statement, error);
+      Prepare("DELETE FROM friend WHERE account = ?", friend_statement,
+              error) &&
+      Prepare("DELETE FROM session WHERE obj = ?", session_statement, error) &&
+      Prepare("DELETE FROM message WHERE obj = ?", message_statement, error);
   if (!prepared) {
     const std::string failed = error;
     Exec("ROLLBACK", error);
@@ -154,19 +173,24 @@ bool AccountDb::AddFriend(const std::string &friend_id,
   }
   sqlite3_bind_text(friend_statement.Get(), 1, friend_id.c_str(), -1,
                     SQLITE_TRANSIENT);
-  sqlite3_bind_text(friend_statement.Get(), 2, friend_id.c_str(), -1,
+  sqlite3_bind_text(session_statement.Get(), 1, friend_id.c_str(), -1,
                     SQLITE_TRANSIENT);
-  sqlite3_bind_text(friend_statement.Get(), 3, display_name.c_str(), -1,
+  sqlite3_bind_text(message_statement.Get(), 1, friend_id.c_str(), -1,
                     SQLITE_TRANSIENT);
-  sqlite3_bind_int64(friend_statement.Get(), 4, now_ms);
-  sqlite3_bind_int64(friend_statement.Get(), 5, now_ms);
-  sqlite3_bind_text(conversation_statement.Get(), 1, friend_id.c_str(), -1,
-                    SQLITE_TRANSIENT);
-  sqlite3_bind_text(conversation_statement.Get(), 2, display_name.c_str(), -1,
-                    SQLITE_TRANSIENT);
-  sqlite3_bind_int64(conversation_statement.Get(), 3, now_ms);
-  if (sqlite3_step(friend_statement.Get()) != SQLITE_DONE ||
-      sqlite3_step(conversation_statement.Get()) != SQLITE_DONE) {
+  if (sqlite3_step(friend_statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    std::string rollback_error;
+    Exec("ROLLBACK", rollback_error);
+    return false;
+  }
+  if (sqlite3_changes(db_) == 0) {
+    std::string rollback_error;
+    Exec("ROLLBACK", rollback_error);
+    error = "好友不存在";
+    return false;
+  }
+  if (sqlite3_step(session_statement.Get()) != SQLITE_DONE ||
+      sqlite3_step(message_statement.Get()) != SQLITE_DONE) {
     error = sqlite3_errmsg(db_);
     std::string rollback_error;
     Exec("ROLLBACK", rollback_error);
@@ -183,8 +207,7 @@ bool AccountDb::ListFriends(ChatFriend *items, int capacity, int *total,
     return false;
   }
   Statement statement(nullptr);
-  if (!Prepare("SELECT id, name, display_name, added_at_ms, updated_at_ms "
-               "FROM friend ORDER BY added_at_ms",
+  if (!Prepare("SELECT account, name, display_name FROM friend ORDER BY id",
                statement, error)) {
     return false;
   }
@@ -198,8 +221,6 @@ bool AccountDb::ListFriends(ChatFriend *items, int capacity, int *total,
                sqlite3_column_text(statement.Get(), 1));
       CopyText(items[count].display_name, sizeof(items[count].display_name),
                sqlite3_column_text(statement.Get(), 2));
-      items[count].added_at_ms = sqlite3_column_int64(statement.Get(), 3);
-      items[count].updated_at_ms = sqlite3_column_int64(statement.Get(), 4);
     }
     ++count;
   }
@@ -219,17 +240,31 @@ bool AccountDb::ListConversations(ChatConversation *items, int capacity,
     return false;
   }
   Statement statement(nullptr);
-  if (!Prepare("SELECT peer_id, title, last_message, updated_at_ms FROM "
-               "conversation "
-               "ORDER BY updated_at_ms DESC",
-               statement, error)) {
+  if (!Prepare(
+          "SELECT s.obj, "
+          "CASE "
+          "  WHEN g.group_id IS NOT NULL THEN g.title "
+          "  WHEN f.display_name IS NOT NULL AND f.display_name != '' "
+          "    THEN f.display_name "
+          "  WHEN f.name IS NOT NULL AND f.name != '' THEN f.name "
+          "  ELSE s.obj "
+          "END, "
+          "IFNULL((SELECT m.body FROM message m WHERE m.obj = s.obj "
+          "        ORDER BY m.sent_at_ms DESC, m.id DESC LIMIT 1), ''), "
+          "IFNULL((SELECT m.sent_at_ms FROM message m WHERE m.obj = s.obj "
+          "        ORDER BY m.sent_at_ms DESC, m.id DESC LIMIT 1), 0) "
+          "FROM session s "
+          "LEFT JOIN chat_group g ON g.group_id = s.obj "
+          "LEFT JOIN friend f ON f.account = s.obj "
+          "ORDER BY 4 DESC, s.id DESC",
+          statement, error)) {
     return false;
   }
   int count = 0;
   int rc = SQLITE_OK;
   while ((rc = sqlite3_step(statement.Get())) == SQLITE_ROW) {
     if (items != nullptr && count < capacity) {
-      CopyText(items[count].peer_id, sizeof(items[count].peer_id),
+      CopyText(items[count].obj, sizeof(items[count].obj),
                sqlite3_column_text(statement.Get(), 0));
       CopyText(items[count].title, sizeof(items[count].title),
                sqlite3_column_text(statement.Get(), 1));
@@ -247,10 +282,30 @@ bool AccountDb::ListConversations(ChatConversation *items, int capacity,
   return true;
 }
 
-bool AccountDb::AddMessage(const std::string &peer_id,
+bool AccountDb::EnsureSession(const std::string &obj, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("INSERT INTO session (obj) VALUES (?) "
+               "ON CONFLICT(obj) DO NOTHING",
+               statement, error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, obj.c_str(), -1, SQLITE_TRANSIENT);
+  if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  return true;
+}
+
+bool AccountDb::AddMessage(const std::string &obj,
                            const std::string &sender_id,
-                           const std::string &body, const std::string &preview,
-                           std::int64_t now_ms, std::string &error) {
+                           const std::string &body, std::int64_t now_ms,
+                           std::string &error) {
   std::lock_guard<std::mutex> lock(mu_);
   if (db_ == nullptr) {
     error = "数据库未打开";
@@ -260,39 +315,31 @@ bool AccountDb::AddMessage(const std::string &peer_id,
     return false;
   }
   Statement message_statement(nullptr);
-  Statement conversation_statement(nullptr);
+  Statement session_statement(nullptr);
   const bool prepared =
-      Prepare("INSERT INTO message (peer_id, sender_id, body, sent_at_ms) "
+      Prepare("INSERT INTO message (obj, sender_id, body, sent_at_ms) "
               "VALUES (?, ?, ?, ?)",
               message_statement, error) &&
-      Prepare("INSERT INTO conversation (peer_id, title, last_message, "
-              "updated_at_ms) "
-              "VALUES (?, ?, ?, ?) ON CONFLICT(peer_id) DO UPDATE SET "
-              "last_message = excluded.last_message, updated_at_ms = "
-              "excluded.updated_at_ms",
-              conversation_statement, error);
+      Prepare("INSERT INTO session (obj) VALUES (?) "
+              "ON CONFLICT(obj) DO NOTHING",
+              session_statement, error);
   if (!prepared) {
     const std::string failed = error;
     Exec("ROLLBACK", error);
     error = failed;
     return false;
   }
-  sqlite3_bind_text(message_statement.Get(), 1, peer_id.c_str(), -1,
+  sqlite3_bind_text(message_statement.Get(), 1, obj.c_str(), -1,
                     SQLITE_TRANSIENT);
   sqlite3_bind_text(message_statement.Get(), 2, sender_id.c_str(), -1,
                     SQLITE_TRANSIENT);
   sqlite3_bind_text(message_statement.Get(), 3, body.c_str(), -1,
                     SQLITE_TRANSIENT);
   sqlite3_bind_int64(message_statement.Get(), 4, now_ms);
-  sqlite3_bind_text(conversation_statement.Get(), 1, peer_id.c_str(), -1,
+  sqlite3_bind_text(session_statement.Get(), 1, obj.c_str(), -1,
                     SQLITE_TRANSIENT);
-  sqlite3_bind_text(conversation_statement.Get(), 2, peer_id.c_str(), -1,
-                    SQLITE_TRANSIENT);
-  sqlite3_bind_text(conversation_statement.Get(), 3, preview.c_str(), -1,
-                    SQLITE_TRANSIENT);
-  sqlite3_bind_int64(conversation_statement.Get(), 4, now_ms);
   if (sqlite3_step(message_statement.Get()) != SQLITE_DONE ||
-      sqlite3_step(conversation_statement.Get()) != SQLITE_DONE) {
+      sqlite3_step(session_statement.Get()) != SQLITE_DONE) {
     error = sqlite3_errmsg(db_);
     std::string rollback_error;
     Exec("ROLLBACK", rollback_error);
@@ -301,7 +348,7 @@ bool AccountDb::AddMessage(const std::string &peer_id,
   return Exec("COMMIT", error);
 }
 
-bool AccountDb::ListMessages(const std::string &peer_id, ChatMessage *items,
+bool AccountDb::ListMessages(const std::string &obj, ChatMessage *items,
                              int capacity, int *total, std::string &error) {
   std::lock_guard<std::mutex> lock(mu_);
   if (db_ == nullptr) {
@@ -309,17 +356,17 @@ bool AccountDb::ListMessages(const std::string &peer_id, ChatMessage *items,
     return false;
   }
   Statement statement(nullptr);
-  if (!Prepare("SELECT peer_id, sender_id, body, sent_at_ms FROM message "
-               "WHERE peer_id = ? ORDER BY sent_at_ms ASC, id ASC",
+  if (!Prepare("SELECT obj, sender_id, body, sent_at_ms FROM message "
+               "WHERE obj = ? ORDER BY sent_at_ms ASC, id ASC",
                statement, error)) {
     return false;
   }
-  sqlite3_bind_text(statement.Get(), 1, peer_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 1, obj.c_str(), -1, SQLITE_TRANSIENT);
   int count = 0;
   int rc = SQLITE_OK;
   while ((rc = sqlite3_step(statement.Get())) == SQLITE_ROW) {
     if (items != nullptr && count < capacity) {
-      CopyText(items[count].peer_id, sizeof(items[count].peer_id),
+      CopyText(items[count].obj, sizeof(items[count].obj),
                sqlite3_column_text(statement.Get(), 0));
       CopyText(items[count].sender_id, sizeof(items[count].sender_id),
                sqlite3_column_text(statement.Get(), 1));
@@ -338,22 +385,20 @@ bool AccountDb::ListMessages(const std::string &peer_id, ChatMessage *items,
 }
 
 bool AccountDb::SetSetting(const std::string &key, const std::string &value,
-                           std::int64_t now_ms, std::string &error) {
+                           std::string &error) {
   std::lock_guard<std::mutex> lock(mu_);
   if (db_ == nullptr) {
     error = "数据库未打开";
     return false;
   }
   Statement statement(nullptr);
-  if (!Prepare("INSERT INTO setting (key, value, updated_at_ms) VALUES (?, ?, ?) "
-               "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-               "updated_at_ms = excluded.updated_at_ms",
+  if (!Prepare("INSERT INTO setting (key, value) VALUES (?, ?) "
+               "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                statement, error)) {
     return false;
   }
   sqlite3_bind_text(statement.Get(), 1, key.c_str(), -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(statement.Get(), 2, value.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int64(statement.Get(), 3, now_ms);
   if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
     error = sqlite3_errmsg(db_);
     return false;
@@ -386,5 +431,208 @@ bool AccountDb::GetSetting(const std::string &key, std::string &value,
   if (text != nullptr) {
     value = reinterpret_cast<const char *>(text);
   }
+  return true;
+}
+
+bool AccountDb::HasFriend(const std::string &friend_id, bool *found,
+                          std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  if (found == nullptr) {
+    error = "参数无效";
+    return false;
+  }
+  *found = false;
+  Statement statement(nullptr);
+  if (!Prepare("SELECT 1 FROM friend WHERE account = ? LIMIT 1", statement,
+               error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, friend_id.c_str(), -1,
+                    SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(statement.Get());
+  if (rc == SQLITE_DONE) {
+    return true;
+  }
+  if (rc != SQLITE_ROW) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  *found = true;
+  return true;
+}
+
+bool AccountDb::AddGroup(const std::string &group_id, const std::string &title,
+                         const std::string &members, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("INSERT INTO chat_group (group_id, title, members) "
+               "VALUES (?, ?, ?)",
+               statement, error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, group_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 2, title.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 3, members.c_str(), -1, SQLITE_TRANSIENT);
+  if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  return true;
+}
+
+bool AccountDb::GetGroup(const std::string &group_id, ChatGroup *group,
+                         bool *found, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  if (found == nullptr) {
+    error = "参数无效";
+    return false;
+  }
+  *found = false;
+  Statement statement(nullptr);
+  if (!Prepare("SELECT group_id, title, members FROM chat_group "
+               "WHERE group_id = ? LIMIT 1",
+               statement, error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, group_id.c_str(), -1, SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(statement.Get());
+  if (rc == SQLITE_DONE) {
+    return true;
+  }
+  if (rc != SQLITE_ROW) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  if (group != nullptr) {
+    CopyText(group->group_id, sizeof(group->group_id),
+             sqlite3_column_text(statement.Get(), 0));
+    CopyText(group->title, sizeof(group->title),
+             sqlite3_column_text(statement.Get(), 1));
+    CopyText(group->members, sizeof(group->members),
+             sqlite3_column_text(statement.Get(), 2));
+  }
+  *found = true;
+  return true;
+}
+
+bool AccountDb::SetGroupTitle(const std::string &group_id,
+                              const std::string &title, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("UPDATE chat_group SET title = ? WHERE group_id = ?", statement,
+               error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, title.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(statement.Get(), 2, group_id.c_str(), -1, SQLITE_TRANSIENT);
+  if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  if (sqlite3_changes(db_) == 0) {
+    error = "群组不存在";
+    return false;
+  }
+  return true;
+}
+
+bool AccountDb::DeleteGroup(const std::string &group_id, std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  if (!Exec("BEGIN IMMEDIATE", error)) {
+    return false;
+  }
+  Statement group_statement(nullptr);
+  Statement session_statement(nullptr);
+  Statement message_statement(nullptr);
+  const bool prepared =
+      Prepare("DELETE FROM chat_group WHERE group_id = ?", group_statement,
+              error) &&
+      Prepare("DELETE FROM session WHERE obj = ?", session_statement, error) &&
+      Prepare("DELETE FROM message WHERE obj = ?", message_statement, error);
+  if (!prepared) {
+    const std::string failed = error;
+    Exec("ROLLBACK", error);
+    error = failed;
+    return false;
+  }
+  sqlite3_bind_text(group_statement.Get(), 1, group_id.c_str(), -1,
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_text(session_statement.Get(), 1, group_id.c_str(), -1,
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_text(message_statement.Get(), 1, group_id.c_str(), -1,
+                    SQLITE_TRANSIENT);
+  if (sqlite3_step(group_statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    std::string rollback_error;
+    Exec("ROLLBACK", rollback_error);
+    return false;
+  }
+  if (sqlite3_changes(db_) == 0) {
+    std::string rollback_error;
+    Exec("ROLLBACK", rollback_error);
+    error = "群组不存在";
+    return false;
+  }
+  if (sqlite3_step(session_statement.Get()) != SQLITE_DONE ||
+      sqlite3_step(message_statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    std::string rollback_error;
+    Exec("ROLLBACK", rollback_error);
+    return false;
+  }
+  return Exec("COMMIT", error);
+}
+
+bool AccountDb::ListGroups(ChatGroup *items, int capacity, int *total,
+                           std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("SELECT group_id, title, members FROM "
+               "chat_group ORDER BY id DESC",
+               statement, error)) {
+    return false;
+  }
+  int count = 0;
+  int rc = SQLITE_OK;
+  while ((rc = sqlite3_step(statement.Get())) == SQLITE_ROW) {
+    if (items != nullptr && count < capacity) {
+      CopyText(items[count].group_id, sizeof(items[count].group_id),
+               sqlite3_column_text(statement.Get(), 0));
+      CopyText(items[count].title, sizeof(items[count].title),
+               sqlite3_column_text(statement.Get(), 1));
+      CopyText(items[count].members, sizeof(items[count].members),
+               sqlite3_column_text(statement.Get(), 2));
+    }
+    ++count;
+  }
+  if (rc != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  *total = count;
   return true;
 }

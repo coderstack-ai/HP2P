@@ -71,6 +71,11 @@ void WssClient::SetBusinessHandler(
   business_handler_ = std::move(handler);
 }
 
+void WssClient::SetPeerInfoHandler(std::function<void(const PeerInfo &info)> handler) {
+  std::lock_guard<std::mutex> lock(business_mu_);
+  peer_info_handler_ = std::move(handler);
+}
+
 void WssClient::DeliverBusiness(const std::string &payload) {
   std::function<void(const std::string &)> handler;
   {
@@ -101,6 +106,62 @@ void WssClient::SendBusiness(std::string payload) {
     }
     Enqueue(bytes);
   });
+}
+
+void WssClient::SendRelay(const std::string& target_id, std::string payload) {
+  if (!running_.load()) {
+    throw std::runtime_error("not connected");
+  }
+  if (target_id.empty() || payload.size() > kMaxMessageBytes) {
+    throw std::runtime_error("invalid relay");
+  }
+  hybrid::p2p::Relay relay;
+  relay.set_target_id(target_id);
+  relay.set_payload(payload);
+  const auto bytes = EncodeMessage(hybrid::p2p::MESSAGE_TYPE_RELAY, relay);
+  if (bytes.empty()) {
+    throw std::runtime_error("encode relay failed");
+  }
+  net::post(ioc_, [this, bytes] {
+    if (closing_ || !logged_in_) {
+      return;
+    }
+    Enqueue(bytes);
+  });
+}
+
+PeerInfo WssClient::QueryPeer(const std::string& client_id) {
+  if (!running_.load()) {
+    throw std::runtime_error("not connected");
+  }
+  if (client_id.empty()) {
+    throw std::runtime_error("invalid client id");
+  }
+  hybrid::p2p::PeerQuery query;
+  query.set_client_id(client_id);
+  const auto bytes = EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_QUERY, query);
+  if (bytes.empty()) {
+    throw std::runtime_error("encode peer query failed");
+  }
+  {
+    std::lock_guard<std::mutex> lock(query_mu_);
+    query_id_ = client_id;
+    query_finished_ = false;
+    query_info_ = {};
+  }
+  net::post(ioc_, [this, bytes] {
+    if (closing_ || !logged_in_) {
+      return;
+    }
+    Enqueue(bytes);
+  });
+  std::unique_lock<std::mutex> lock(query_mu_);
+  if (!query_cv_.wait_for(lock, std::chrono::seconds(5), [this] { return query_finished_; })) {
+    query_id_.clear();
+    throw std::runtime_error("peer query timeout");
+  }
+  query_id_.clear();
+  return query_info_;
 }
 
 void WssClient::CompleteLogin(bool ok, std::string error) {
@@ -349,6 +410,45 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
       return;
     }
     DeliverBusiness(envelope.payload());
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_PEER_INFO: {
+    if (!logged_in_) {
+      Fail("login required");
+      return;
+    }
+    hybrid::p2p::PeerInfo incoming;
+    if (!incoming.ParseFromString(envelope.payload()) || incoming.client_id().empty()) {
+      Fail("invalid peer info");
+      return;
+    }
+    PeerInfo info;
+    info.client_id = incoming.client_id();
+    info.online = incoming.online();
+    info.ipv4 = incoming.ipv4();
+    info.ipv4_port = incoming.ipv4_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.ipv4_port())
+                         : 0;
+    info.ipv6 = incoming.ipv6();
+    info.ipv6_port = incoming.ipv6_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.ipv6_port())
+                         : 0;
+    {
+      std::lock_guard<std::mutex> lock(query_mu_);
+      if (!query_id_.empty() && query_id_ == info.client_id) {
+        query_info_ = info;
+        query_finished_ = true;
+        query_cv_.notify_one();
+      }
+    }
+    std::function<void(const PeerInfo &)> handler;
+    {
+      std::lock_guard<std::mutex> lock(business_mu_);
+      handler = peer_info_handler_;
+    }
+    if (handler) {
+      handler(info);
+    }
     return;
   }
   default:

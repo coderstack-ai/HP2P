@@ -28,4 +28,16 @@ std::string EncodeMessage(hybrid::p2p::MessageType type, const Message& message)
   return bytes;
 }
 
+inline std::string EncodePayload(hybrid::p2p::MessageType type, const std::string& payload) {
+  hybrid::p2p::Envelope envelope;
+  envelope.set_type(type);
+  envelope.set_time_ms(MessageTimeMs());
+  envelope.set_payload(payload);
+  std::string bytes;
+  if (!envelope.SerializeToString(&bytes)) {
+    return {};
+  }
+  return bytes;
+}
+
 #endif

@@ -13,7 +13,8 @@ void ClientRegistry::SetOnOffline(ClientCallback callback) {
   on_offline_ = std::move(callback);
 }
 
-std::uint64_t ClientRegistry::Add(ClientInfo info, std::function<void(std::string)> request_close) {
+std::uint64_t ClientRegistry::Add(ClientInfo info, std::function<void(std::string)> request_close,
+                                 std::function<void(std::string)> send) {
   if (info.client_id.empty()) {
     return 0;
   }
@@ -33,6 +34,7 @@ std::uint64_t ClientRegistry::Add(ClientInfo info, std::function<void(std::strin
     record.info = info;
     record.token = token;
     record.request_close = std::move(request_close);
+    record.send = std::move(send);
     clients_.emplace(info.client_id, std::move(record));
     online_callback = on_online_;
   }
@@ -106,4 +108,31 @@ std::vector<ClientInfo> ClientRegistry::List() const {
     result.push_back(entry.second.info);
   }
   return result;
+}
+
+bool ClientRegistry::Find(const std::string& client_id, ClientInfo* info) const {
+  if (info == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto found = clients_.find(client_id);
+  if (found == clients_.end()) {
+    return false;
+  }
+  *info = found->second.info;
+  return true;
+}
+
+bool ClientRegistry::Send(const std::string& client_id, std::string message) {
+  std::function<void(std::string)> send;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = clients_.find(client_id);
+    if (found == clients_.end() || !found->second.send) {
+      return false;
+    }
+    send = found->second.send;
+  }
+  send(std::move(message));
+  return true;
 }

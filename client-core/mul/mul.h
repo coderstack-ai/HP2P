@@ -7,6 +7,8 @@
 struct MulUser {
   std::string client_id;
   std::string display_name;
+  std::string ipv4;
+  unsigned short msg_port = 0;
 };
 
 // 启动局域网 IPv4 组播的发送和接收。
@@ -19,7 +21,8 @@ public:
 
   // 已经启动时直接返回。
   void Start(const std::string& client_id, const std::string& display_name,
-             const std::string& broadcast_type, const std::string& server_name);
+             const std::string& broadcast_type, const std::string& server_name,
+             unsigned short msg_port);
   std::vector<MulUser> GetUsers();
 
 private:

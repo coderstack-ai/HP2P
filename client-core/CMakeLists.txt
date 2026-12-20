@@ -1,5 +1,6 @@
 add_library(client-core STATIC
   client-core-export.cc
+  msg.cc
   wss/wss_client.cc
   udp/udp_client.cc
   mul/mul.cc

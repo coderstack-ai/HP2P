@@ -41,6 +41,11 @@
                         ToolTipService.ToolTip="通讯录">
                     <FontIcon Glyph="&#xE77B;" FontSize="18" Foreground="#7A7A7A"/>
                 </Button>
+                <Button x:Name="GroupNavButton" Width="40" Height="40" Padding="0"
+                        Background="Transparent" BorderThickness="0" Click="OnShowGroups"
+                        ToolTipService.ToolTip="群组">
+                    <FontIcon Glyph="&#xE902;" FontSize="18" Foreground="#7A7A7A"/>
+                </Button>
                 <Button x:Name="LanNavButton" Width="40" Height="40" Padding="0"
                         Background="Transparent" BorderThickness="0" Click="OnShowLan"
                         ToolTipService.ToolTip="局域网">
@@ -86,7 +91,8 @@
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="SearchBox" PlaceholderText="搜索" Height="28"
                          CornerRadius="4" BorderThickness="0" Background="#EDEDED"
-                         FontSize="13" TextChanged="OnSearchChanged"/>
+                         FontSize="13" TextChanged="OnSearchChanged"
+                         ContextFlyout="{x:Null}" ContextRequested="OnChatContextRequested"/>
                 <Button x:Name="AddButton" Grid.Column="1" Width="28" Height="28" Padding="0"
                         CornerRadius="4" Background="#EDEDED" BorderThickness="0"
                         Click="OnToggleAddFriend" ToolTipService.ToolTip="添加好友">
@@ -182,11 +188,45 @@
                         <Button Content="发送消息" Width="100" Height="36" CornerRadius="4"
                                 Background="#07C160" Foreground="White" BorderThickness="0"
                                 Click="OnContactSendMessage"/>
+                        <Button Content="删除好友" Width="100" Height="36" CornerRadius="4"
+                                Background="#E9E9E9" Foreground="#E35D5D" BorderThickness="0"
+                                Click="OnDeleteContact"/>
                     </StackPanel>
                 </StackPanel>
             </Grid>
 
-            <Grid x:Name="ChatPane" Background="#F5F5F5" Visibility="Collapsed">
+            <Grid x:Name="GroupProfilePane" Background="#F5F5F5" Visibility="Collapsed"
+                  PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
+                  PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                    <Border Width="64" Height="64" CornerRadius="4" Background="#D8D8D8"
+                            HorizontalAlignment="Center">
+                        <TextBlock x:Name="GroupProfileAvatar" FontSize="24" FontWeight="SemiBold"
+                                   Foreground="#4A4A4A" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="GroupProfileName" FontSize="18" FontWeight="SemiBold"
+                               Foreground="#191919" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="GroupProfileId" FontSize="13" Foreground="#B0B0B0"
+                               HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="GroupProfileMembers" FontSize="13" Foreground="#5A5A5A"
+                               HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="360"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                        <Button x:Name="SetGroupNameButton" Content="设置群名称" Width="110" Height="36"
+                                CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                                BorderThickness="0" Click="OnSetGroupName"/>
+                        <Button Content="发送消息" Width="100" Height="36" CornerRadius="4"
+                                Background="#07C160" Foreground="White" BorderThickness="0"
+                                Click="OnGroupSendMessage"/>
+                        <Button x:Name="DeleteGroupButton" Content="删除群组" Width="100" Height="36"
+                                CornerRadius="4" Background="#E9E9E9" Foreground="#E35D5D"
+                                BorderThickness="0" Click="OnDeleteGroup"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <Grid x:Name="ChatPane" Background="#F5F5F5" Visibility="Collapsed"
+                  ContextFlyout="{x:Null}" ContextRequested="OnChatContextRequested">
             <Grid.RowDefinitions>
                 <RowDefinition Height="54"/>
                 <RowDefinition Height="*"/>
@@ -203,7 +243,7 @@
             </Grid>
 
             <ListView x:Name="MessageList" Grid.Row="1" Background="#F5F5F5" BorderThickness="0"
-                      SelectionMode="None" Padding="16,12">
+                      SelectionMode="None" Padding="16,12" ContextFlyout="{x:Null}">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="Padding" Value="0"/>
@@ -229,20 +269,50 @@
                                         <Grid>
                                             <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
                                                        TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       ContextFlyout="{x:Null}"
+                                                       ContextRequested="OnMessageContextRequested"
                                                        Visibility="{Binding TextVisibility}"/>
                                             <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
-                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"/>
-                                            <MediaPlayerElement Source="{Binding MediaSource}" MaxWidth="320"
-                                                                MaxHeight="240" AreTransportControlsEnabled="True"
-                                                                AutoPlay="False"
-                                                                Visibility="{Binding VideoVisibility}"/>
-                                            <Button Background="Transparent" BorderThickness="0" Padding="0"
-                                                    HorizontalAlignment="Left"
+                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"
+                                                   Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
+                                                   ContextFlyout="{x:Null}"
+                                                   ContextRequested="OnImageContextRequested"/>
+                                            <Border Background="Transparent" MinWidth="180" MinHeight="44"
+                                                    Visibility="{Binding VideoVisibility}"
+                                                    Tag="{Binding FilePath}"
+                                                    DoubleTapped="OnVideoDoubleTapped"
+                                                    ContextFlyout="{x:Null}"
+                                                    ContextRequested="OnVideoContextRequested">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Glyph="&#xE714;" FontSize="22" Foreground="#191919"
+                                                              VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding FileLabel}" FontSize="14"
+                                                               Foreground="#191919" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Grid>
+                                            </Border>
+                                            <Border Background="Transparent" MinWidth="180" MinHeight="44"
                                                     Visibility="{Binding FileVisibility}"
-                                                    Tag="{Binding FilePath}" Click="OnOpenChatFile">
-                                                <TextBlock Text="{Binding FileLabel}" FontSize="14"
-                                                           Foreground="#191919" TextWrapping="Wrap"/>
-                                            </Button>
+                                                    Tag="{Binding FilePath}"
+                                                    DoubleTapped="OnFileDoubleTapped"
+                                                    ContextFlyout="{x:Null}"
+                                                    ContextRequested="OnFileContextRequested">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Glyph="&#xE8A5;" FontSize="22" Foreground="#191919"
+                                                              VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding FileLabel}" FontSize="14"
+                                                               Foreground="#191919" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Grid>
+                                            </Border>
                                         </Grid>
                                     </Border>
                                 </StackPanel>
@@ -253,20 +323,50 @@
                                         <Grid>
                                             <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
                                                        TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       ContextFlyout="{x:Null}"
+                                                       ContextRequested="OnMessageContextRequested"
                                                        Visibility="{Binding TextVisibility}"/>
                                             <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
-                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"/>
-                                            <MediaPlayerElement Source="{Binding MediaSource}" MaxWidth="320"
-                                                                MaxHeight="240" AreTransportControlsEnabled="True"
-                                                                AutoPlay="False"
-                                                                Visibility="{Binding VideoVisibility}"/>
-                                            <Button Background="Transparent" BorderThickness="0" Padding="0"
-                                                    HorizontalAlignment="Left"
+                                                   Stretch="Uniform" Visibility="{Binding ImageVisibility}"
+                                                   Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
+                                                   ContextFlyout="{x:Null}"
+                                                   ContextRequested="OnImageContextRequested"/>
+                                            <Border Background="Transparent" MinWidth="180" MinHeight="44"
+                                                    Visibility="{Binding VideoVisibility}"
+                                                    Tag="{Binding FilePath}"
+                                                    DoubleTapped="OnVideoDoubleTapped"
+                                                    ContextFlyout="{x:Null}"
+                                                    ContextRequested="OnVideoContextRequested">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Glyph="&#xE714;" FontSize="22" Foreground="#191919"
+                                                              VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding FileLabel}" FontSize="14"
+                                                               Foreground="#191919" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Grid>
+                                            </Border>
+                                            <Border Background="Transparent" MinWidth="180" MinHeight="44"
                                                     Visibility="{Binding FileVisibility}"
-                                                    Tag="{Binding FilePath}" Click="OnOpenChatFile">
-                                                <TextBlock Text="{Binding FileLabel}" FontSize="14"
-                                                           Foreground="#191919" TextWrapping="Wrap"/>
-                                            </Button>
+                                                    Tag="{Binding FilePath}"
+                                                    DoubleTapped="OnFileDoubleTapped"
+                                                    ContextFlyout="{x:Null}"
+                                                    ContextRequested="OnFileContextRequested">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Glyph="&#xE8A5;" FontSize="22" Foreground="#191919"
+                                                              VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding FileLabel}" FontSize="14"
+                                                               Foreground="#191919" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Grid>
+                                            </Border>
                                         </Grid>
                                     </Border>
                                     <Border Width="36" Height="36" CornerRadius="4" Background="#07C160">
@@ -297,7 +397,9 @@
             </Grid>
             <TextBox x:Name="InputBox" Grid.Row="3" AcceptsReturn="True" TextWrapping="Wrap"
                      BorderThickness="0" Background="#F5F5F5" FontSize="14"
-                     Padding="12,8" PlaceholderText="" IsEnabled="False">
+                     Padding="12,8" PlaceholderText="" IsEnabled="False"
+                     ContextFlyout="{x:Null}" ContextRequested="OnInputContextRequested"
+                     Paste="OnInputPaste">
                 <TextBox.Resources>
                     <SolidColorBrush x:Key="TextControlBackground" Color="#F5F5F5"/>
                     <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F5F5F5"/>
@@ -326,7 +428,25 @@
                     HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="12">
                     <TextBlock Text="设置" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
-                    <TextBox x:Name="NameBox" PlaceholderText="我的名称" Height="36" CornerRadius="4"/>
+                    <Grid ColumnSpacing="8" RowSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="名称：" FontSize="14" Foreground="#191919"
+                                   VerticalAlignment="Center"/>
+                        <TextBox x:Name="NameBox" Grid.Column="1" Height="36" CornerRadius="4"
+                                 HorizontalAlignment="Stretch"/>
+                        <TextBlock Grid.Row="1" Text="屏蔽陌生人消息" FontSize="14"
+                                   Foreground="#191919" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="BlockStrangerBox" Grid.Row="1" Grid.Column="1"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  MinWidth="0" Padding="0"/>
+                    </Grid>
                     <TextBlock x:Name="SettingsStatus" FontSize="13" Foreground="#E35D5D"
                                TextWrapping="Wrap"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
@@ -349,6 +469,86 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                         <Button Content="取消" Width="72" Height="32" Click="OnCancelRemark"/>
                         <Button Content="保存" Width="72" Height="32" Click="OnSaveRemark"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="CreateGroupPanel" Grid.ColumnSpan="3" Background="#66000000"
+              Visibility="Collapsed">
+            <Border Width="360" Background="White" CornerRadius="8" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="创建群组" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
+                    <TextBlock Text="至少勾选 2 位好友" FontSize="13" Foreground="#B0B0B0"/>
+                    <ListView x:Name="GroupFriendList" Height="280" SelectionMode="None"
+                              Background="#F7F7F7" BorderThickness="0">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding Title}" Tag="{Binding PeerId}"
+                                          Checked="OnGroupFriendChecked"
+                                          Unchecked="OnGroupFriendUnchecked"/>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <TextBlock x:Name="CreateGroupStatus" FontSize="13" Foreground="#E35D5D"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="取消" Width="72" Height="32" Click="OnCancelCreateGroup"/>
+                        <Button Content="创建" Width="72" Height="32" Click="OnCreateGroup"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="GroupNamePanel" Grid.ColumnSpan="3" Background="#66000000"
+              Visibility="Collapsed">
+            <Border Width="320" Background="White" CornerRadius="8" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="设置群名称" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
+                    <TextBox x:Name="GroupNameBox" PlaceholderText="群名称" Height="36" CornerRadius="4"/>
+                    <TextBlock x:Name="GroupNameStatus" FontSize="13" Foreground="#E35D5D"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="取消" Width="72" Height="32" Click="OnCancelGroupName"/>
+                        <Button Content="保存" Width="72" Height="32" Click="OnSaveGroupName"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="DeleteGroupPanel" Grid.ColumnSpan="3" Background="#66000000"
+              Visibility="Collapsed">
+            <Border Width="320" Background="White" CornerRadius="8" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="删除群组" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
+                    <TextBlock x:Name="DeleteGroupHint" FontSize="13" Foreground="#5A5A5A"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="DeleteGroupStatus" FontSize="13" Foreground="#E35D5D"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="取消" Width="72" Height="32" Click="OnCancelDeleteGroup"/>
+                        <Button Content="删除" Width="72" Height="32" Click="OnConfirmDeleteGroup"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="DeleteFriendPanel" Grid.ColumnSpan="3" Background="#66000000"
+              Visibility="Collapsed">
+            <Border Width="320" Background="White" CornerRadius="8" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="删除好友" FontSize="16" FontWeight="SemiBold" Foreground="#191919"/>
+                    <TextBlock x:Name="DeleteFriendHint" FontSize="13" Foreground="#5A5A5A"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="DeleteFriendStatus" FontSize="13" Foreground="#E35D5D"
+                               TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="取消" Width="72" Height="32" Click="OnCancelDeleteFriend"/>
+                        <Button Content="删除" Width="72" Height="32" Click="OnConfirmDeleteFriend"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
