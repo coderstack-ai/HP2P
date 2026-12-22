@@ -54,13 +54,6 @@
             </StackPanel>
 
             <StackPanel Grid.Row="3" Spacing="8" HorizontalAlignment="Center" Margin="0,0,0,14">
-                <Button x:Name="LogButton" Width="32" Height="32"
-                        MinWidth="0" MinHeight="0" Padding="0"
-                        HorizontalAlignment="Center" CornerRadius="16"
-                        Background="#D8D8D8" BorderThickness="0"
-                        Click="OnOpenLog" ToolTipService.ToolTip="日志">
-                    <FontIcon Glyph="&#xE8A5;" FontSize="14" Foreground="#5A5A5A"/>
-                </Button>
                 <Button x:Name="SettingsButton" Width="32" Height="32"
                         MinWidth="0" MinHeight="0" Padding="0"
                         HorizontalAlignment="Center" CornerRadius="16"
@@ -319,6 +312,18 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8"
                                             HorizontalAlignment="{Binding MineAlignment}"
                                             Visibility="{Binding MineVisibility}">
+                                    <ProgressRing Width="16" Height="16" IsActive="True"
+                                                  VerticalAlignment="Center"
+                                                  Visibility="{Binding SendingVisibility}"/>
+                                    <Border Width="16" Height="16" CornerRadius="8" Background="#FA5151"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding FailedVisibility}">
+                                        <TextBlock Text="!" FontSize="12" FontWeight="Bold" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding ViaText}" FontSize="10" Foreground="#B0B0B0"
+                                               VerticalAlignment="Bottom" Margin="0,0,0,4"
+                                               Visibility="{Binding ViaVisibility}"/>
                                     <Border Background="#95EC69" CornerRadius="4" Padding="10,8" MaxWidth="420">
                                         <Grid>
                                             <TextBlock Text="{Binding Body}" FontSize="14" Foreground="#191919"
@@ -485,7 +490,7 @@
                               Background="#F7F7F7" BorderThickness="0">
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <CheckBox Content="{Binding Title}" Tag="{Binding PeerId}"
+                                <CheckBox Content="{Binding Title}" Tag="{Binding SessionId}"
                                           Checked="OnGroupFriendChecked"
                                           Unchecked="OnGroupFriendUnchecked"/>
                             </DataTemplate>

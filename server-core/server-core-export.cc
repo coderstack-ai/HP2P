@@ -9,15 +9,8 @@
 
 extern "C" int ServerCoreCreate(std::uint16_t ws_port, std::uint16_t udp_port, ServerCoreBusinessFn fn, void* user) {
   try {
-    if (!fn) {
-      WsServer::GetInstance().SetBusinessHandler(nullptr);
-    } else {
-      WsServer::GetInstance().SetBusinessHandler(
-          [fn, user](const std::string& client_id, const std::string& payload) {
-            fn(client_id.c_str(), reinterpret_cast<const std::uint8_t*>(payload.data()),
-               static_cast<std::uint32_t>(payload.size()), user);
-          });
-    }
+    (void)fn;
+    (void)user;
     UdpServer::GetInstance().Start(udp_port);
     WsServer::GetInstance().Start(ws_port, udp_port);
   } catch (const std::exception &ex) {

@@ -20,21 +20,21 @@ public:
   int GetUsernames(ChatUsername *items, int capacity, int *total);
   int Login(const char *connect_host, const char *server_name,
             const char *client_id, const char *display_name);
-  int GetDisplayName(char *buffer, int capacity);
-  int SetDisplayName(const char *display_name);
-  int GetSetting(const char *key, char *buffer, int capacity);
-  int SetSetting(const char *key, const char *value);
-  int GetLogPath(char *buffer, int capacity);
+
+  int GetAccountName(char *buffer, int capacity);
+  int SetAccountName(const char *account_name);
+  int GetAccountSetting(const char *key, char *buffer, int capacity);
+  int SetAccountSetting(const char *key, const char *value);
   int AddFriend(const char *friend_id, const char *display_name);
   int DeleteFriend(const char *friend_id);
   int GetFriends(ChatFriend *items, int capacity, int *total);
   int GetLanUsers(ChatLanUser *items, int capacity, int *total);
-  int GetConversations(ChatConversation *items, int capacity, int *total);
-  int SendChatMessage(const char *peer_id, const char *body);
-  int SendChatFile(const char *peer_id, const char *file_path);
-  int SendChatBytes(const char *peer_id, const char *filename,
-                    const std::uint8_t *data, int size);
-  int GetMessages(const char *peer_id, ChatMessage *items, int capacity,
+  int GetSessions(ChatConversation *items, int capacity, int *total);
+  int EnsureSession(const char *obj, char *session_id, int capacity);
+  int SendChatMessage(const char *session_id, const char *body);
+  int SendChatFile(const char *session_id, const char *file_path);
+  int SendChatBytes(const char *session_id, const std::uint8_t *data, int size);
+  int GetMessages(const char *session_id, ChatMessage *items, int capacity,
                   int *total);
   int CreateGroup(const char *member_ids);
   int GetGroups(ChatGroup *items, int capacity, int *total);
@@ -48,6 +48,11 @@ private:
   void OnBusiness(const std::uint8_t *data, std::uint32_t size);
   static void BusinessCallback(const std::uint8_t *data, std::uint32_t size,
                                void *user);
+  void OnMedia(const char *account_id, const char *kind, const char *name,
+               const std::uint8_t *data, std::uint32_t size);
+  static void MediaCallback(const char *account_id, const char *kind,
+                            const char *name, const std::uint8_t *data,
+                            std::uint32_t size, void *user);
 
   int Fail(const std::string &error);
   void ClearError();
@@ -57,19 +62,28 @@ private:
                            const std::string &filename) const;
   bool SaveMediaFile(const std::string &filename, const std::string &bytes,
                      std::string &path, std::string &error) const;
-  int SendStoredMedia(const char *peer_id, const std::string &filename,
-                      const std::string &bytes);
+  int SendStoredMedia(const char *session_id, const std::string &filename,
+                      const std::string &bytes,
+                      std::unique_lock<std::mutex> &lock);
   bool ReadFileBytes(const std::string &path, std::string &bytes,
                      std::string &error) const;
   std::string ResolveDataDir() const;
+  bool ResolveSession(const char *session_id, std::string &obj,
+                      std::string &error);
   bool LoadGroup(const std::string &group_id, ChatGroup *group,
                  std::string &error);
   bool IsOwnGroup(const std::string &group_id) const;
-  bool SendPayload(const std::string &peer_id, const std::string &payload,
-                   std::string &error);
+  bool SendPayload(const std::string &account_id, const std::string &payload,
+                   std::string &error, std::string *via);
+  bool SendMediaPayload(const std::string &account_id, const std::string &kind,
+                        const std::string &name, const std::string &bytes,
+                        std::string &error, std::string *via);
   void NotifyGroupMembers(const std::string &members, const std::string &body);
-  int SendToGroup(const ChatGroup &group, const std::string &stored_body,
-                  const std::string &wire_body);
+  int SendToGroup(const char *session_id, const ChatGroup &group,
+                  const std::string &stored_body, const std::string &wire_body,
+                  std::unique_lock<std::mutex> &lock);
+  int FinishOutgoing(std::int64_t message_id, bool sent, const std::string &via,
+                     const std::string &send_error);
 
   std::mutex mu_;
   std::string error_;

@@ -22,23 +22,6 @@ WsServer::~WsServer() {
 
 void WsServer::Start(std::uint16_t port, std::uint16_t udp_port) { Listen(port, udp_port); }
 
-void WsServer::SetBusinessHandler(
-    std::function<void(const std::string& client_id, const std::string& payload)> handler) {
-  std::lock_guard<std::mutex> lock(business_mu_);
-  business_handler_ = std::move(handler);
-}
-
-void WsServer::DeliverBusiness(const std::string& client_id, const std::string& payload) {
-  std::function<void(const std::string&, const std::string&)> handler;
-  {
-    std::lock_guard<std::mutex> lock(business_mu_);
-    handler = business_handler_;
-  }
-  if (handler) {
-    handler(client_id, payload);
-  }
-}
-
 void WsServer::Listen(std::uint16_t port, std::uint16_t udp_port) {
   if (running_) {
     return;

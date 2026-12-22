@@ -16,7 +16,8 @@ public:
   AccountDb(const AccountDb &) = delete;
   AccountDb &operator=(const AccountDb &) = delete;
 
-  bool Open(const std::string &dir, std::string &error);
+  bool Open(const std::string &dir, const std::string &account_id,
+            std::string &error);
   void Close();
   bool IsOpen() const;
 
@@ -27,12 +28,19 @@ public:
                    std::string &error);
   bool ListConversations(ChatConversation *items, int capacity, int *total,
                          std::string &error);
-  bool EnsureSession(const std::string &obj, std::string &error);
-  bool AddMessage(const std::string &obj, const std::string &sender_id,
-                  const std::string &body, std::int64_t now_ms,
-                  std::string &error);
-  bool ListMessages(const std::string &obj, ChatMessage *items, int capacity,
-                    int *total, std::string &error);
+  bool EnsureSession(const std::string &obj, std::string &session_id,
+                     std::string &error);
+  bool GetSessionObj(const std::string &session_id, std::string &obj,
+                     std::string &error);
+  bool AddMessage(const std::string &session_id, const std::string &body,
+                  std::int64_t *id, std::string &error);
+  bool AddReceivedMessage(const std::string &obj, const std::string &sender_id,
+                          const std::string &body, std::string &error);
+  bool UpdateMessageStatus(std::int64_t id, int status, const std::string &via,
+                           std::string &error);
+  bool FailSendingMessages(std::string &error);
+  bool ListMessages(const std::string &session_id, ChatMessage *items,
+                    int capacity, int *total, std::string &error);
   bool SetSetting(const std::string &key, const std::string &value,
                   std::string &error);
   bool GetSetting(const std::string &key, std::string &value,
@@ -83,9 +91,17 @@ private:
   bool Exec(const char *sql, std::string &error);
   void CloseDb();
   bool OpenDb(const std::string &path, const char *schema, std::string &error);
+  bool LookupSessionObj(const std::string &session_id, std::string &obj,
+                        std::string &error);
+  bool EnsureSessionLocked(const std::string &obj, std::string *session_id,
+                           std::string &error);
+  bool InsertMessage(const std::string &obj, const std::string &sender_id,
+                     const std::string &body, int status, std::int64_t *id,
+                     std::string &error);
 
   mutable std::mutex mu_;
   sqlite3 *db_ = nullptr;
+  std::string account_id_;
 };
 
 #endif

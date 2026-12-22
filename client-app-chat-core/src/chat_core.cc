@@ -103,6 +103,44 @@ std::vector<std::string> SplitMembers(const std::string &members) {
   return result;
 }
 
+std::string BytesFileName(const std::string &bytes) {
+  const auto *data = reinterpret_cast<const unsigned char *>(bytes.data());
+  const std::size_t size = bytes.size();
+  if (size >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E &&
+      data[3] == 0x47) {
+    return "file.png";
+  }
+  if (size >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) {
+    return "file.jpg";
+  }
+  if (size >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
+      data[3] == '8') {
+    return "file.gif";
+  }
+  if (size >= 2 && data[0] == 'B' && data[1] == 'M') {
+    return "file.bmp";
+  }
+  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' &&
+      data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' &&
+      data[11] == 'P') {
+    return "file.webp";
+  }
+  if (size >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' &&
+      data[7] == 'p') {
+    return "file.mp4";
+  }
+  if (size >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF &&
+      data[3] == 0xA3) {
+    return "file.webm";
+  }
+  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' &&
+      data[3] == 'F' && data[8] == 'A' && data[9] == 'V' && data[10] == 'I' &&
+      data[11] == ' ') {
+    return "file.avi";
+  }
+  return "file.bin";
+}
+
 void CopyField(char *dest, std::size_t capacity, const std::string &src) {
   const std::size_t copy =
       src.size() < capacity - 1 ? src.size() : capacity - 1;
@@ -129,6 +167,12 @@ void ChatCore::ClearError() { error_.clear(); }
 void ChatCore::BusinessCallback(const std::uint8_t *data, std::uint32_t size,
                                 void *) {
   GetInstance().OnBusiness(data, size);
+}
+
+void ChatCore::MediaCallback(const char *account_id, const char *kind,
+                             const char *name, const std::uint8_t *data,
+                             std::uint32_t size, void *) {
+  GetInstance().OnMedia(account_id, kind, name, data, size);
 }
 
 void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
@@ -206,7 +250,8 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     const std::string filename =
         SafeFileName(content.substr(kind_end + 1, name_end - kind_end - 1));
     const std::string bytes = content.substr(name_end + 1);
-    if ((kind != "image" && kind != "video" && kind != "file") ||
+    if ((kind != "image" && kind != "video" && kind != "audio" &&
+         kind != "file") ||
         filename.empty() || bytes.empty()) {
       return;
     }
@@ -221,8 +266,56 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     media["path"] = path;
     stored = media.dump();
   }
-  if (!AccountDb::GetInstance().AddMessage(obj, sender, stored, NowMs(),
-                                           error)) {
+  if (!AccountDb::GetInstance().AddReceivedMessage(obj, sender, stored,
+                                                   error)) {
+    LOG_ERROR("save message failed: {}", error);
+  }
+}
+
+void ChatCore::OnMedia(const char *account_id, const char *kind, const char *name,
+                       const std::uint8_t *data, std::uint32_t size) {
+  if (account_id == nullptr || kind == nullptr || name == nullptr ||
+      (size > 0 && data == nullptr)) {
+    return;
+  }
+  const std::string sender = account_id;
+  const std::string media_kind = kind;
+  const std::string filename = SafeFileName(name);
+  if (!IsClientId(sender.c_str()) || filename.empty() || size == 0) {
+    return;
+  }
+  if (media_kind != "image" && media_kind != "video" && media_kind != "audio" &&
+      media_kind != "file") {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() ||
+      sender == client_id_) {
+    return;
+  }
+  std::string block_stranger;
+  std::string error;
+  if (AccountDb::GetInstance().GetSetting("block_stranger_message",
+                                          block_stranger, error) &&
+      block_stranger == "1") {
+    bool is_friend = false;
+    if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) ||
+        !is_friend) {
+      return;
+    }
+  }
+  const std::string bytes(reinterpret_cast<const char *>(data), size);
+  std::string path;
+  if (!SaveMediaFile(filename, bytes, path, error)) {
+    LOG_ERROR("save media failed: {}", error);
+    return;
+  }
+  nlohmann::json media;
+  media["kind"] = media_kind;
+  media["name"] = filename;
+  media["path"] = path;
+  if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, media.dump(),
+                                                   error)) {
     LOG_ERROR("save message failed: {}", error);
   }
 }
@@ -232,8 +325,7 @@ std::string ChatCore::ResolveDataDir() const {
   HMODULE module = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCWSTR>(&ModuleAnchor),
-                          &module) ||
+                          reinterpret_cast<LPCWSTR>(&ModuleAnchor), &module) ||
       module == nullptr) {
     return {};
   }
@@ -354,7 +446,7 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
     account_dir_.clear();
     return Fail("无法创建账号目录");
   }
-  if (!AccountDb::GetInstance().Open(account_dir_, error)) {
+  if (!AccountDb::GetInstance().Open(account_dir_, client_id, error)) {
     account_dir_.clear();
     return Fail(error.empty() ? "打开账号数据库失败" : error);
   }
@@ -378,11 +470,17 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
     }
     return Fail("登录失败");
   }
+  ClientCoreSetMediaHandler(MediaCallback, nullptr);
   if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name,
                                          NowMs(), error)) {
     AccountDb::GetInstance().Close();
     account_dir_.clear();
     return Fail(error.empty() ? "保存账号失败" : error);
+  }
+  if (!AccountDb::GetInstance().FailSendingMessages(error)) {
+    AccountDb::GetInstance().Close();
+    account_dir_.clear();
+    return Fail(error.empty() ? "更新消息状态失败" : error);
   }
   client_id_ = client_id;
   display_name_ = name;
@@ -392,7 +490,7 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
   return 0;
 }
 
-int ChatCore::GetDisplayName(char *buffer, int capacity) {
+int ChatCore::GetAccountName(char *buffer, int capacity) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
     return Fail("请先登录");
@@ -412,66 +510,48 @@ int ChatCore::GetDisplayName(char *buffer, int capacity) {
   return 0;
 }
 
-int ChatCore::GetLogPath(char *buffer, int capacity) {
-  std::lock_guard<std::mutex> lock(mu_);
-  if (db_dir_.empty()) {
-    return Fail("无法获取日志路径");
-  }
-  if (buffer == nullptr || capacity <= 0) {
-    return Fail("参数无效");
-  }
-  const auto log_path =
-      (std::filesystem::path(db_dir_) / "chat-core.log").string();
-  if (!std::filesystem::exists(log_path)) {
-    std::ofstream out(log_path, std::ios::app);
-  }
-  const auto utf8_path = std::filesystem::path(log_path).u8string();
-  const std::string path(utf8_path.begin(), utf8_path.end());
-  if (path.size() >= static_cast<std::size_t>(capacity)) {
-    return Fail("日志路径过长");
-  }
-  if (!path.empty()) {
-    std::memcpy(buffer, path.data(), path.size());
-  }
-  buffer[path.size()] = '\0';
-  ClearError();
-  return 0;
-}
-
-int ChatCore::SetDisplayName(const char *display_name) {
+int ChatCore::SetAccountName(const char *account_name) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
-  if (display_name == nullptr || display_name[0] == '\0') {
+  if (account_name == nullptr || account_name[0] == '\0') {
+    LOG_ERROR("get messages failed: account name is empty");
     return Fail("名称不能为空");
   }
-  if (std::strlen(display_name) > 127) {
+  if (std::strlen(account_name) > 127) {
+    LOG_ERROR("get messages failed: account name is too long");
     return Fail("名称过长");
   }
   std::string error;
-  if (!AccountDb::GetInstance().SetSetting("name", display_name, error)) {
+  if (!AccountDb::GetInstance().SetSetting("name", account_name, error)) {
+    LOG_ERROR("get messages failed: set setting failed: {}", error);
     return Fail(error.empty() ? "保存名称失败" : error);
   }
-  display_name_ = display_name;
+  display_name_ = account_name;
   ClearError();
   return 0;
 }
 
-int ChatCore::GetSetting(const char *key, char *buffer, int capacity) {
+int ChatCore::GetAccountSetting(const char *key, char *buffer, int capacity) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (key == nullptr || key[0] == '\0' || buffer == nullptr || capacity <= 0) {
+    LOG_ERROR("get messages failed: invalid parameters");
     return Fail("参数无效");
   }
   std::string value;
   std::string error;
   if (!AccountDb::GetInstance().GetSetting(key, value, error)) {
+    LOG_ERROR("get messages failed: get setting failed: {}", error);
     return Fail(error.empty() ? "读取设置失败" : error);
   }
   if (value.size() >= static_cast<std::size_t>(capacity)) {
+    LOG_ERROR("get messages failed: setting value is too long");
     return Fail("设置值过长");
   }
   if (!value.empty()) {
@@ -482,16 +562,19 @@ int ChatCore::GetSetting(const char *key, char *buffer, int capacity) {
   return 0;
 }
 
-int ChatCore::SetSetting(const char *key, const char *value) {
+int ChatCore::SetAccountSetting(const char *key, const char *value) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (key == nullptr || key[0] == '\0' || value == nullptr) {
+    LOG_ERROR("get messages failed: invalid parameters");
     return Fail("参数无效");
   }
   std::string error;
   if (!AccountDb::GetInstance().SetSetting(key, value, error)) {
+    LOG_ERROR("get messages failed: set setting failed: {}", error);
     return Fail(error.empty() ? "保存设置失败" : error);
   }
   ClearError();
@@ -501,22 +584,28 @@ int ChatCore::SetSetting(const char *key, const char *value) {
 int ChatCore::AddFriend(const char *friend_id, const char *display_name) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (!IsClientId(friend_id)) {
+    LOG_ERROR("get messages failed: invalid friend id");
     return Fail("好友id必须是6到12位数字");
   }
   if (client_id_ == friend_id) {
+    LOG_ERROR("get messages failed: cannot add yourself");
     return Fail("不能添加自己");
   }
   if (display_name == nullptr || display_name[0] == '\0') {
+    LOG_ERROR("get messages failed: display name is empty");
     return Fail("备注名称不能为空");
   }
   if (std::strlen(display_name) > 127) {
+    LOG_ERROR("get messages failed: display name is too long");
     return Fail("备注名称过长");
   }
   std::string error;
   if (!AccountDb::GetInstance().AddFriend(friend_id, display_name, error)) {
+    LOG_ERROR("get messages failed: add friend failed: {}", error);
     return Fail(error.empty() ? "添加好友失败" : error);
   }
   ClearError();
@@ -527,13 +616,16 @@ int ChatCore::AddFriend(const char *friend_id, const char *display_name) {
 int ChatCore::DeleteFriend(const char *friend_id) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (!IsClientId(friend_id)) {
+    LOG_ERROR("get messages failed: invalid friend id");
     return Fail("好友id必须是6到12位数字");
   }
   std::string error;
   if (!AccountDb::GetInstance().DeleteFriend(friend_id, error)) {
+    LOG_ERROR("get messages failed: delete friend failed: {}", error);
     return Fail(error.empty() ? "删除好友失败" : error);
   }
   ClearError();
@@ -544,13 +636,16 @@ int ChatCore::DeleteFriend(const char *friend_id) {
 int ChatCore::GetFriends(ChatFriend *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+    LOG_ERROR("get messages failed: invalid parameters");
     return Fail("参数无效");
   }
   std::string error;
   if (!AccountDb::GetInstance().ListFriends(items, capacity, total, error)) {
+    LOG_ERROR("get messages failed: list friends failed: {}", error);
     return Fail(error.empty() ? "读取好友失败" : error);
   }
   ClearError();
@@ -560,13 +655,16 @@ int ChatCore::GetFriends(ChatFriend *items, int capacity, int *total) {
 int ChatCore::GetLanUsers(ChatLanUser *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get messages failed: not logged in");
     return Fail("请先登录");
   }
   if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+    LOG_ERROR("get messages failed: invalid parameters");
     return Fail("参数无效");
   }
   int lan_total = 0;
   if (ClientCoreGetLanUsers(nullptr, 0, &lan_total) != 0) {
+    LOG_ERROR("get messages failed: get lan users failed");
     return Fail("读取局域网用户失败");
   }
   std::vector<ClientLanUser> users(
@@ -593,34 +691,54 @@ int ChatCore::GetLanUsers(ChatLanUser *items, int capacity, int *total) {
   return 0;
 }
 
-int ChatCore::EnsureSession(const char *obj) {
+int ChatCore::EnsureSession(const char *obj, char *session_id, int capacity) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+    LOG_ERROR("ensure session failed: not logged in");
     return Fail("请先登录");
   }
   if (!IsClientId(obj) && !IsGroupId(obj)) {
+    LOG_ERROR("ensure session failed: invalid session object");
     return Fail("会话对象无效");
   }
+  if (session_id == nullptr || capacity <= 0) {
+    LOG_ERROR("ensure session failed: invalid parameters");
+    return Fail("参数无效");
+  }
   std::string error;
-  if (!AccountDb::GetInstance().EnsureSession(obj, error)) {
+  std::string id;
+  if (!AccountDb::GetInstance().EnsureSession(obj, id, error)) {
+    LOG_ERROR("ensure session failed: ensure session failed: {}", error);
     return Fail(error.empty() ? "创建会话失败" : error);
   }
+  CopyField(session_id, static_cast<std::size_t>(capacity), id);
   ClearError();
   return 0;
 }
 
-int ChatCore::GetConversations(ChatConversation *items, int capacity,
-                               int *total) {
+bool ChatCore::ResolveSession(const char *session_id, std::string &obj,
+                              std::string &error) {
+  if (session_id == nullptr || session_id[0] == '\0') {
+    error = "会话不存在";
+    return false;
+  }
+  return AccountDb::GetInstance().GetSessionObj(session_id, obj, error);
+}
+
+int ChatCore::GetSessions(ChatConversation *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_) {
+    LOG_ERROR("get sessions failed: not logged in");
     return Fail("请先登录");
   }
   if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+    LOG_ERROR("get sessions failed: invalid parameters");
     return Fail("参数无效");
   }
   std::string error;
   if (!AccountDb::GetInstance().ListConversations(items, capacity, total,
                                                   error)) {
+    LOG_ERROR("get sessions failed: list conversations failed: {}", error);
     return Fail(error.empty() ? "读取通讯列表失败" : error);
   }
   if (items != nullptr) {
@@ -645,92 +763,127 @@ int ChatCore::GetConversations(ChatConversation *items, int capacity,
   return 0;
 }
 
-int ChatCore::SendChatMessage(const char *peer_id, const char *body) {
-  std::lock_guard<std::mutex> lock(mu_);
+int ChatCore::SendChatMessage(const char *session_id, const char *body) {
+  std::unique_lock<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+    LOG_ERROR("send chat message failed: not logged in");
     return Fail("请先登录");
   }
   if (body == nullptr || body[0] == '\0') {
+    LOG_ERROR("send chat message failed: body is empty");
     return Fail("消息为空");
   }
   if (std::strlen(body) > 1023) {
+    LOG_ERROR("send chat message failed: body is too long");
     return Fail("消息过长");
   }
-  if (IsGroupId(peer_id)) {
+  std::string error;
+  std::string obj;
+  if (!ResolveSession(session_id, obj, error)) {
+    LOG_ERROR("send chat message failed: resolve session failed: {}", error);
+    return Fail(error.empty() ? "会话不存在" : error);
+  }
+  if (IsGroupId(obj.c_str())) {
     ChatGroup group{};
-    std::string error;
-    if (!LoadGroup(peer_id, &group, error)) {
+    if (!LoadGroup(obj, &group, error)) {
+      LOG_ERROR("send chat message failed: load group failed: {}", error);
       return Fail(error.empty() ? "群组不存在" : error);
     }
-    return SendToGroup(group, body, body);
+    return SendToGroup(session_id, group, body, body, lock);
   }
-  if (!IsClientId(peer_id)) {
-    return Fail("好友id必须是6到12位数字");
+  if (!IsClientId(obj.c_str())) {
+    LOG_ERROR("send chat message failed: invalid session object");
+    return Fail("会话对象无效");
   }
-  const std::string payload = client_id_ + "\n" + body;
-  std::string error;
-  if (!SendPayload(peer_id, payload, error)) {
-    return Fail(error.empty() ? "发送失败" : error);
-  }
-  if (!AccountDb::GetInstance().AddMessage(peer_id, client_id_, body, NowMs(),
+  std::int64_t message_id = 0;
+  if (!AccountDb::GetInstance().AddMessage(session_id, body, &message_id,
                                            error)) {
+    LOG_ERROR("send chat message failed: add message failed: {}", error);
     return Fail(error.empty() ? "保存消息失败" : error);
   }
-  ClearError();
-  return 0;
+  const std::string payload = client_id_ + "\n" + body;
+  const std::string target = obj;
+  lock.unlock();
+  std::string via;
+  const bool sent = SendPayload(target, payload, error, &via);
+  lock.lock();
+  if (!sent) {
+    LOG_ERROR("send chat message failed: send payload failed: {}", error);
+  }
+  return FinishOutgoing(message_id, sent, via, error);
 }
 
-int ChatCore::SendChatFile(const char *peer_id, const char *file_path) {
-  std::lock_guard<std::mutex> lock(mu_);
+int ChatCore::SendChatFile(const char *session_id, const char *file_path) {
+  std::unique_lock<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+    LOG_ERROR("send chat message failed: not logged in");
     return Fail("请先登录");
   }
-  if (!IsClientId(peer_id) && !IsGroupId(peer_id)) {
-    return Fail("好友id必须是6到12位数字");
+  if (session_id == nullptr || session_id[0] == '\0') {
+    LOG_ERROR("send chat message failed: invalid session id");
+    return Fail("会话不存在");
   }
   if (file_path == nullptr || file_path[0] == '\0') {
+    LOG_ERROR("send chat message failed: file path is empty");
     return Fail("文件路径为空");
   }
   std::string bytes;
   std::string error;
   if (!ReadFileBytes(file_path, bytes, error)) {
+    LOG_ERROR("send chat message failed: read file failed: {}", error);
     return Fail(error.empty() ? "读取文件失败" : error);
   }
   const std::string filename =
       SafeFileName(std::filesystem::path(file_path).filename().string());
-  return SendStoredMedia(peer_id, filename, bytes);
+  int result = SendStoredMedia(session_id, filename, bytes, lock);
+  if (result != 0) {
+    LOG_ERROR("send chat message failed: send stored media failed: {}", error);
+  }
+  return result;
 }
 
-int ChatCore::SendChatBytes(const char *peer_id, const char *filename,
-                            const std::uint8_t *data, int size) {
-  std::lock_guard<std::mutex> lock(mu_);
+int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data,
+                            int size) {
+  std::unique_lock<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+    LOG_ERROR("send chat bytes failed: not logged in");
     return Fail("请先登录");
   }
-  if (!IsClientId(peer_id) && !IsGroupId(peer_id)) {
-    return Fail("好友id必须是6到12位数字");
+  if (session_id == nullptr || session_id[0] == '\0') {
+    LOG_ERROR("send chat bytes failed: invalid session id");
+    return Fail("会话不存在");
   }
-  if (filename == nullptr || filename[0] == '\0' || data == nullptr ||
-      size <= 0) {
+  if (data == nullptr || size <= 0) {
+    LOG_ERROR("send chat bytes failed: data is empty");
     return Fail("文件内容为空");
   }
   const std::string bytes(reinterpret_cast<const char *>(data),
                           static_cast<std::size_t>(size));
-  return SendStoredMedia(peer_id, SafeFileName(filename), bytes);
+  int result = SendStoredMedia(session_id, BytesFileName(bytes), bytes, lock);
+  if (result != 0) {
+    LOG_ERROR("send chat bytes failed: send stored media failed");
+    return Fail("发送文件失败");
+  }
+  return result;
 }
 
-int ChatCore::SendStoredMedia(const char *peer_id, const std::string &filename,
-                              const std::string &bytes) {
+int ChatCore::SendStoredMedia(const char *session_id,
+                              const std::string &filename,
+                              const std::string &bytes,
+                              std::unique_lock<std::mutex> &lock) {
   if (filename.empty()) {
+    LOG_ERROR("send stored media failed: filename is empty");
     return Fail("文件名无效");
   }
   if (bytes.empty()) {
+    LOG_ERROR("send stored media failed: bytes is empty");
     return Fail("文件内容为空");
   }
   const std::string kind = FileKind(filename);
   std::string local_path;
   std::string error;
   if (!SaveMediaFile(filename, bytes, local_path, error)) {
+    LOG_ERROR("send stored media failed: save file failed: {}", error);
     return Fail(error.empty() ? "保存文件失败" : error);
   }
   nlohmann::json media;
@@ -739,32 +892,49 @@ int ChatCore::SendStoredMedia(const char *peer_id, const std::string &filename,
   media["path"] = local_path;
   const std::string stored = media.dump();
   if (stored.size() >= sizeof(ChatMessage::body)) {
+    LOG_ERROR("send stored media failed: stored size is too large");
     return Fail("文件信息过长");
   }
-  const std::string wire =
-      std::string("HP2PFILE\n") + kind + "\n" + filename + "\n" + bytes;
-  if (IsGroupId(peer_id)) {
+  std::string obj;
+  if (!ResolveSession(session_id, obj, error)) {
+    LOG_ERROR("send stored media failed: resolve session failed: {}", error);
+    return Fail(error.empty() ? "会话不存在" : error);
+  }
+  if (IsGroupId(obj.c_str())) {
     ChatGroup group{};
-    if (!LoadGroup(peer_id, &group, error)) {
+    if (!LoadGroup(obj, &group, error)) {
+      LOG_ERROR("send stored media failed: load group failed: {}", error);
       return Fail(error.empty() ? "群组不存在" : error);
     }
-    return SendToGroup(group, stored, wire);
+    const std::string wire =
+        std::string("HP2PFILE\n") + kind + "\n" + filename + "\n" + bytes;
+    return SendToGroup(session_id, group, stored, wire, lock);
   }
-  const std::string payload = client_id_ + "\n" + wire;
-  if (!SendPayload(peer_id, payload, error)) {
-    return Fail(error.empty() ? "发送失败" : error);
+  if (!IsClientId(obj.c_str())) {
+    LOG_ERROR("send stored media failed: invalid session object");
+    return Fail("会话对象无效");
   }
-  if (!AccountDb::GetInstance().AddMessage(peer_id, client_id_, stored, NowMs(),
+  std::int64_t message_id = 0;
+  if (!AccountDb::GetInstance().AddMessage(session_id, stored, &message_id,
                                            error)) {
+    LOG_ERROR("send stored media failed: add message failed: {}", error);
     return Fail(error.empty() ? "保存消息失败" : error);
   }
-  ClearError();
-  return 0;
+  const std::string target = obj;
+  lock.unlock();
+  std::string via;
+  const bool sent = SendMediaPayload(target, kind, filename, bytes, error, &via);
+  lock.lock();
+  if (!sent) {
+    LOG_ERROR("send stored media failed: send payload failed: {}", error);
+  }
+  return FinishOutgoing(message_id, sent, via, error);
 }
 
 std::string ChatCore::FileKind(const std::string &filename) const {
   const auto dot = filename.find_last_of('.');
-  std::string ext = dot == std::string::npos ? std::string() : filename.substr(dot + 1);
+  std::string ext =
+      dot == std::string::npos ? std::string() : filename.substr(dot + 1);
   for (char &ch : ext) {
     if (ch >= 'A' && ch <= 'Z') {
       ch = static_cast<char>(ch - 'A' + 'a');
@@ -777,6 +947,10 @@ std::string ChatCore::FileKind(const std::string &filename) const {
   if (ext == "mp4" || ext == "wmv" || ext == "mov" || ext == "avi" ||
       ext == "mkv" || ext == "webm") {
     return "video";
+  }
+  if (ext == "mp3" || ext == "wav" || ext == "aac" || ext == "flac" ||
+      ext == "ogg" || ext == "m4a" || ext == "wma") {
+    return "audio";
   }
   return "file";
 }
@@ -807,11 +981,15 @@ std::string ChatCore::MediaPreview(const std::string &kind,
   if (kind == "video") {
     return "[视频] " + filename;
   }
+  if (kind == "audio") {
+    return "[音频] " + filename;
+  }
   return "[文件] " + filename;
 }
 
-bool ChatCore::SaveMediaFile(const std::string &filename, const std::string &bytes,
-                             std::string &path, std::string &error) const {
+bool ChatCore::SaveMediaFile(const std::string &filename,
+                             const std::string &bytes, std::string &path,
+                             std::string &error) const {
   if (account_dir_.empty()) {
     error = "无法获取账户工作目录";
     return false;
@@ -868,26 +1046,30 @@ bool ChatCore::ReadFileBytes(const std::string &path, std::string &bytes,
   return true;
 }
 
-int ChatCore::GetMessages(const char *peer_id, ChatMessage *items, int capacity,
-                          int *total) {
+int ChatCore::GetMessages(const char *session_id, ChatMessage *items,
+                          int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
     return Fail("请先登录");
   }
-  if (!IsClientId(peer_id) && !IsGroupId(peer_id)) {
-    return Fail("好友id必须是6到12位数字");
+  if (session_id == nullptr || session_id[0] == '\0') {
+    return Fail("会话不存在");
   }
   if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
     return Fail("参数无效");
   }
   std::string error;
-  if (IsGroupId(peer_id)) {
+  std::string obj;
+  if (!ResolveSession(session_id, obj, error)) {
+    return Fail(error.empty() ? "会话不存在" : error);
+  }
+  if (IsGroupId(obj.c_str())) {
     ChatGroup group{};
-    if (!LoadGroup(peer_id, &group, error)) {
+    if (!LoadGroup(obj, &group, error)) {
       return Fail(error.empty() ? "群组不存在" : error);
     }
   }
-  if (!AccountDb::GetInstance().ListMessages(peer_id, items, capacity, total,
+  if (!AccountDb::GetInstance().ListMessages(session_id, items, capacity, total,
                                              error)) {
     return Fail(error.empty() ? "读取历史消息失败" : error);
   }
@@ -1096,11 +1278,19 @@ bool ChatCore::IsOwnGroup(const std::string &group_id) const {
   return group_id.rfind(client_id_ + "_", 0) == 0;
 }
 
-bool ChatCore::SendPayload(const std::string &peer_id, const std::string &payload,
-                           std::string &error) {
-  if (ClientCoreSend(peer_id.c_str(),
+bool ChatCore::SendPayload(const std::string &account_id,
+                           const std::string &payload, std::string &error,
+                           std::string *via) {
+  if (!IsClientId(account_id.c_str())) {
+    error = "发送对象必须是账户id";
+    return false;
+  }
+  char via_buffer[8] = {};
+  LOG_INFO("send payload to {} with payload {}", account_id, payload);
+  if (ClientCoreSend(account_id.c_str(),
                      reinterpret_cast<const std::uint8_t *>(payload.data()),
-                     static_cast<std::uint32_t>(payload.size())) != 0) {
+                     static_cast<std::uint32_t>(payload.size()), via_buffer,
+                     static_cast<int>(sizeof(via_buffer))) != 0) {
     char buffer[512];
     if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
         buffer[0] != '\0') {
@@ -1110,34 +1300,87 @@ bool ChatCore::SendPayload(const std::string &peer_id, const std::string &payloa
     }
     return false;
   }
+  if (via != nullptr) {
+    *via = via_buffer;
+  }
   return true;
 }
 
-int ChatCore::SendToGroup(const ChatGroup &group, const std::string &stored_body,
-                          const std::string &wire_body) {
+bool ChatCore::SendMediaPayload(const std::string &account_id,
+                                const std::string &kind, const std::string &name,
+                                const std::string &bytes, std::string &error,
+                                std::string *via) {
+  if (!IsClientId(account_id.c_str())) {
+    error = "发送对象必须是账户id";
+    return false;
+  }
+  char via_buffer[8] = {};
+  if (ClientCoreSendMedia(account_id.c_str(), kind.c_str(), name.c_str(),
+                          reinterpret_cast<const std::uint8_t *>(bytes.data()),
+                          static_cast<std::uint32_t>(bytes.size()), via_buffer,
+                          static_cast<int>(sizeof(via_buffer))) != 0) {
+    char buffer[512];
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
+        buffer[0] != '\0') {
+      error = buffer;
+    } else {
+      error = "发送失败";
+    }
+    return false;
+  }
+  if (via != nullptr) {
+    *via = via_buffer;
+  }
+  return true;
+}
+
+int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group,
+                          const std::string &stored_body,
+                          const std::string &wire_body,
+                          std::unique_lock<std::mutex> &lock) {
+  std::int64_t message_id = 0;
+  std::string error;
+  if (!AccountDb::GetInstance().AddMessage(session_id, stored_body, &message_id,
+                                           error)) {
+    return Fail(error.empty() ? "保存消息失败" : error);
+  }
   const std::string payload = client_id_ + "\nHP2PGROUP\n" +
                               std::string(group.group_id) + "\n" + wire_body;
+  const auto members = SplitMembers(group.members);
+  lock.unlock();
   bool sent = false;
   std::string last_error;
-  for (const auto &member : SplitMembers(group.members)) {
+  std::string via;
+  for (const auto &member : members) {
     if (member == client_id_ || !IsClientId(member.c_str())) {
       continue;
     }
-    std::string error;
-    if (SendPayload(member, payload, error)) {
+    std::string send_error;
+    std::string send_via;
+    if (SendPayload(member, payload, send_error, &send_via)) {
       sent = true;
+      if (via.empty()) {
+        via = send_via;
+      }
     } else {
-      last_error = error;
-      LOG_ERROR("send group message to {} failed: {}", member, error);
+      last_error = send_error;
+      LOG_ERROR("send group message to {} failed: {}", member, send_error);
     }
   }
-  if (!sent) {
-    return Fail(last_error.empty() ? "发送失败" : last_error);
-  }
+  lock.lock();
+  return FinishOutgoing(message_id, sent, via, last_error);
+}
+
+int ChatCore::FinishOutgoing(std::int64_t message_id, bool sent,
+                             const std::string &via,
+                             const std::string &send_error) {
   std::string error;
-  if (!AccountDb::GetInstance().AddMessage(group.group_id, client_id_,
-                                           stored_body, NowMs(), error)) {
-    return Fail(error.empty() ? "保存消息失败" : error);
+  if (!AccountDb::GetInstance().UpdateMessageStatus(message_id, sent ? 1 : 2,
+                                                    sent ? via : "", error)) {
+    return Fail(error.empty() ? "更新消息状态失败" : error);
+  }
+  if (!sent) {
+    return Fail(send_error.empty() ? "发送失败" : send_error);
   }
   ClearError();
   return 0;

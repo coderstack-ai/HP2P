@@ -2,7 +2,6 @@
 
 #include "codec.h"
 #include "logger.h"
-#include "ws_server.h"
 
 #include <boost/asio/dispatch.hpp>
 
@@ -218,14 +217,6 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK, ack));
     return;
   }
-  case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
-    if (!identified_) {
-      BeginClose("login required");
-      return;
-    }
-    WsServer::GetInstance().DeliverBusiness(client_id_, envelope.payload());
-    return;
-  }
   case hybrid::p2p::MESSAGE_TYPE_PEER_QUERY: {
     if (!identified_) {
       BeginClose("login required");
@@ -259,20 +250,6 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       }
     }
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, info));
-    return;
-  }
-  case hybrid::p2p::MESSAGE_TYPE_RELAY: {
-    if (!identified_) {
-      BeginClose("login required");
-      return;
-    }
-    hybrid::p2p::Relay relay;
-    if (!relay.ParseFromString(envelope.payload()) || relay.target_id().empty()) {
-      BeginClose("invalid relay");
-      return;
-    }
-    registry_->Send(relay.target_id(),
-                    EncodePayload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, relay.payload()));
     return;
   }
   default:

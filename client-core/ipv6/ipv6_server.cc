@@ -1,14 +1,11 @@
 #include "ipv6_server.h"
 
-#include "wss_client.h"
 #include "logger.h"
 
 #include <boost/asio/ip/address_v6.hpp>
-#include <boost/asio/ip/v6_only.hpp>
 
 #include <cstring>
 #include <string>
-#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -113,118 +110,22 @@ boost::asio::ip::address_v6 FindIpv6() {
 
 } // namespace
 
-Ipv6Server& Ipv6Server::GetInstance() {
+Ipv6Server &Ipv6Server::GetInstance() {
   static Ipv6Server instance;
   return instance;
 }
 
-Ipv6Server::Ipv6Server() : acceptor_(ioc_) {}
-
-Ipv6Server::~Ipv6Server() { StopWorker(); }
-
-void Ipv6Server::StopWorker() {
-  closing_ = true;
-  ioc_.stop();
-  boost::system::error_code ec;
-  if (acceptor_.is_open()) {
-    acceptor_.close(ec);
-  }
-  if (worker_.joinable()) {
-    worker_.join();
-  }
-  running_.store(false);
-}
-
-void Ipv6Server::SetAcceptHandler(std::function<void(boost::asio::ip::tcp::socket)> handler) {
-  accept_handler_ = std::move(handler);
-}
-
 void Ipv6Server::Start() {
-  if (running_.exchange(true)) {
+  if (!address_.empty()) {
     return;
   }
-
   const auto address = FindIpv6();
   if (address.is_unspecified()) {
-    running_.store(false);
     LOG_INFO("no ipv6 address");
     return;
   }
-
-  closing_ = false;
-  boost::system::error_code ec;
-  acceptor_.open(boost::asio::ip::tcp::v6(), ec);
-  if (ec) {
-    running_.store(false);
-    LOG_ERROR("ipv6 open: {}", ec.message());
-    return;
-  }
-  acceptor_.set_option(boost::asio::ip::v6_only(true), ec);
-  acceptor_.set_option(boost::asio::socket_base::reuse_address(true), ec);
-  acceptor_.bind(boost::asio::ip::tcp::endpoint(address, 0), ec);
-  if (ec) {
-    const auto bind_ec = ec;
-    acceptor_.close(ec);
-    running_.store(false);
-    LOG_ERROR("ipv6 bind: {}", bind_ec.message());
-    return;
-  }
-  acceptor_.listen(boost::asio::socket_base::max_listen_connections, ec);
-  if (ec) {
-    const auto listen_ec = ec;
-    acceptor_.close(ec);
-    running_.store(false);
-    LOG_ERROR("ipv6 listen: {}", listen_ec.message());
-    return;
-  }
-
-  const auto local = acceptor_.local_endpoint(ec);
-  if (ec) {
-    acceptor_.close(ec);
-    running_.store(false);
-    LOG_ERROR("ipv6 endpoint: {}", ec.message());
-    return;
-  }
-
-  const auto text = address.to_string();
-  WssClient::GetInstance().SetIpv6Info(text, local.port());
-  LOG_INFO("ipv6 listen [{}]:{}", text, local.port());
-
-  ioc_.restart();
-  DoAccept();
-  worker_ = std::thread([this] { ioc_.run(); });
+  address_ = address.to_string();
+  LOG_INFO("ipv6 address [{}]", address_);
 }
 
-void Ipv6Server::DoAccept() {
-  if (closing_) {
-    return;
-  }
-  acceptor_.async_accept([this](const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket) {
-    OnAccept(ec, std::move(socket));
-  });
-}
-
-void Ipv6Server::OnAccept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket) {
-  if (closing_) {
-    return;
-  }
-  if (ec) {
-    if (ec != boost::asio::error::operation_aborted) {
-      LOG_INFO("ipv6 accept: {}", ec.message());
-      DoAccept();
-    }
-    return;
-  }
-
-  boost::system::error_code endpoint_ec;
-  const auto remote = socket.remote_endpoint(endpoint_ec);
-  if (!endpoint_ec) {
-    LOG_INFO("ipv6 accept [{}]:{}", remote.address().to_string(), remote.port());
-  }
-  if (accept_handler_) {
-    accept_handler_(std::move(socket));
-  } else {
-    socket.close(endpoint_ec);
-  }
-  DoAccept();
-}
+std::string Ipv6Server::Address() const { return address_; }

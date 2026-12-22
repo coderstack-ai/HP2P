@@ -18,6 +18,7 @@ public sealed class ChatLanUser
 
 public sealed class ChatConversation
 {
+    public long SessionId { get; init; }
     public required string Obj { get; init; }
     public required string Title { get; init; }
     public required string LastMessage { get; init; }
@@ -30,6 +31,8 @@ public sealed class ChatMessage
     public required string SenderId { get; init; }
     public required string Body { get; init; }
     public long SentAtMs { get; init; }
+    public int Status { get; init; }
+    public required string Via { get; init; }
 }
 
 public sealed class ChatGroup
@@ -54,10 +57,10 @@ public static class ChatCore
 {
     private const int FriendStride = 16 + 128 + 128;
     private const int LanUserStride = 16 + 128;
-    private const int ConversationStride = 32 + 128 + 256 + 8;
+    private const int ConversationStride = 8 + 32 + 128 + 256 + 8;
     private const int ServerStride = 256 + 256;
     private const int UsernameStride = 16;
-    private const int MessageStride = 32 + 16 + 2048 + 8;
+    private const int MessageStride = 32 + 16 + 2048 + 8 + 4 + 8;
     private const int GroupStride = 32 + 128 + 512;
 
     public static void Init()
@@ -143,10 +146,10 @@ public static class ChatCore
         }
     }
 
-    public static string GetDisplayName()
+    public static string GetAccountName()
     {
         var buffer = new byte[128];
-        if (Native.ChatCoreGetDisplayName(buffer, buffer.Length) != 0)
+        if (Native.ChatCoreGetAccountName(buffer, buffer.Length) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
@@ -158,18 +161,18 @@ public static class ChatCore
         return Encoding.UTF8.GetString(buffer, 0, length);
     }
 
-    public static void SetDisplayName(string displayName)
+    public static void SetAccountName(string accountName)
     {
-        if (Native.ChatCoreSetDisplayName(displayName) != 0)
+        if (Native.ChatCoreSetAccountName(accountName) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
     }
 
-    public static string GetSetting(string key)
+    public static string GetAccountSetting(string key)
     {
         var buffer = new byte[256];
-        if (Native.ChatCoreGetSetting(key, buffer, buffer.Length) != 0)
+        if (Native.ChatCoreGetAccountSetting(key, buffer, buffer.Length) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
@@ -181,27 +184,12 @@ public static class ChatCore
         return Encoding.UTF8.GetString(buffer, 0, length);
     }
 
-    public static void SetSetting(string key, string value)
+    public static void SetAccountSetting(string key, string value)
     {
-        if (Native.ChatCoreSetSetting(key, value) != 0)
+        if (Native.ChatCoreSetAccountSetting(key, value) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
-    }
-
-    public static string GetLogPath()
-    {
-        var buffer = new byte[1024];
-        if (Native.ChatCoreGetLogPath(buffer, buffer.Length) != 0)
-        {
-            throw new InvalidOperationException(LastError());
-        }
-        var length = Array.IndexOf(buffer, (byte)0);
-        if (length < 0)
-        {
-            length = buffer.Length;
-        }
-        return Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     public static void Login(string connectHost, string serverName, string clientId, string displayName)
@@ -307,9 +295,9 @@ public static class ChatCore
         }
     }
 
-    public static IReadOnlyList<ChatConversation> GetConversations()
+    public static IReadOnlyList<ChatConversation> GetSessions()
     {
-        if (Native.ChatCoreGetConversations(IntPtr.Zero, 0, out var total) != 0)
+        if (Native.ChatCoreGetSessions(IntPtr.Zero, 0, out var total) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
@@ -323,7 +311,7 @@ public static class ChatCore
         try
         {
             var allocated = total;
-            if (Native.ChatCoreGetConversations(handle.AddrOfPinnedObject(), allocated, out total) != 0)
+            if (Native.ChatCoreGetSessions(handle.AddrOfPinnedObject(), allocated, out total) != 0)
             {
                 throw new InvalidOperationException(LastError());
             }
@@ -334,10 +322,11 @@ public static class ChatCore
                 var offset = i * ConversationStride;
                 result.Add(new ChatConversation
                 {
-                    Obj = Decode(buffer, offset, 32),
-                    Title = Decode(buffer, offset + 32, 128),
-                    LastMessage = Decode(buffer, offset + 160, 256),
-                    UpdatedAtMs = BitConverter.ToInt64(buffer, offset + 416),
+                    SessionId = BitConverter.ToInt64(buffer, offset),
+                    Obj = Decode(buffer, offset + 8, 32),
+                    Title = Decode(buffer, offset + 40, 128),
+                    LastMessage = Decode(buffer, offset + 168, 256),
+                    UpdatedAtMs = BitConverter.ToInt64(buffer, offset + 424),
                 });
             }
             return result;
@@ -348,41 +337,48 @@ public static class ChatCore
         }
     }
 
-    public static void EnsureSession(string obj)
+    public static string EnsureSession(string obj)
     {
-        if (Native.ChatCoreEnsureSession(obj) != 0)
+        var buffer = new byte[32];
+        if (Native.ChatCoreEnsureSession(obj, buffer, buffer.Length) != 0)
+        {
+            throw new InvalidOperationException(LastError());
+        }
+        var length = Array.IndexOf(buffer, (byte)0);
+        if (length < 0)
+        {
+            length = buffer.Length;
+        }
+        return Encoding.UTF8.GetString(buffer, 0, length);
+    }
+
+    public static void SendMessage(string sessionId, string body)
+    {
+        if (Native.ChatCoreSendMessage(sessionId, body) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
     }
 
-    public static void SendMessage(string peerId, string body)
+    public static void SendFile(string sessionId, string filePath)
     {
-        if (Native.ChatCoreSendMessage(peerId, body) != 0)
+        if (Native.ChatCoreSendFile(sessionId, filePath) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
     }
 
-    public static void SendFile(string peerId, string filePath)
+    public static void SendBytes(string sessionId, byte[] data)
     {
-        if (Native.ChatCoreSendFile(peerId, filePath) != 0)
+        if (Native.ChatCoreSendBytes(sessionId, data, data.Length) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
     }
 
-    public static void SendBytes(string peerId, string filename, byte[] data)
+    public static IReadOnlyList<ChatMessage> GetMessages(string sessionId)
     {
-        if (Native.ChatCoreSendBytes(peerId, filename, data, data.Length) != 0)
-        {
-            throw new InvalidOperationException(LastError());
-        }
-    }
-
-    public static IReadOnlyList<ChatMessage> GetMessages(string peerId)
-    {
-        if (Native.ChatCoreGetMessages(peerId, IntPtr.Zero, 0, out var total) != 0)
+        if (Native.ChatCoreGetMessages(sessionId, IntPtr.Zero, 0, out var total) != 0)
         {
             throw new InvalidOperationException(LastError());
         }
@@ -396,7 +392,7 @@ public static class ChatCore
         try
         {
             var allocated = total;
-            if (Native.ChatCoreGetMessages(peerId, handle.AddrOfPinnedObject(), allocated, out total) != 0)
+            if (Native.ChatCoreGetMessages(sessionId, handle.AddrOfPinnedObject(), allocated, out total) != 0)
             {
                 throw new InvalidOperationException(LastError());
             }
@@ -411,6 +407,8 @@ public static class ChatCore
                     SenderId = Decode(buffer, offset + 32, 16),
                     Body = Decode(buffer, offset + 48, 2048),
                     SentAtMs = BitConverter.ToInt64(buffer, offset + 2096),
+                    Status = BitConverter.ToInt32(buffer, offset + 2104),
+                    Via = Decode(buffer, offset + 2108, 8),
                 });
             }
             return result;
@@ -527,23 +525,20 @@ public static class ChatCore
         public static extern int ChatCoreGetUsernames(IntPtr items, int capacity, out int total);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreGetDisplayName(byte[] buffer, int capacity);
+        public static extern int ChatCoreGetAccountName(byte[] buffer, int capacity);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreSetDisplayName(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string displayName);
+        public static extern int ChatCoreSetAccountName(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string accountName);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreGetSetting(
+        public static extern int ChatCoreGetAccountSetting(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string key, byte[] buffer, int capacity);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreSetSetting(
+        public static extern int ChatCoreSetAccountSetting(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string key,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
-
-        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreGetLogPath(byte[] buffer, int capacity);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreLogin(
@@ -568,31 +563,31 @@ public static class ChatCore
         public static extern int ChatCoreGetLanUsers(IntPtr items, int capacity, out int total);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ChatCoreGetConversations(IntPtr items, int capacity, out int total);
+        public static extern int ChatCoreGetSessions(IntPtr items, int capacity, out int total);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreEnsureSession(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string obj);
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string obj,
+            byte[] sessionId, int capacity);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreSendMessage(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string peerId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string body);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreSendFile(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string peerId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string filePath);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreSendBytes(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string peerId,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string filename,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
             byte[] data, int size);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreGetMessages(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string peerId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
             IntPtr items, int capacity, out int total);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

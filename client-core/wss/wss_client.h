@@ -33,7 +33,7 @@ namespace net = boost::asio;
 namespace ssl = net::ssl;
 using tcp = net::ip::tcp;
 
-// 连到服务器的 WebSocket 客户端。登陆和心跳在本层处理，业务 payload 原样上交。
+// 连到服务器的 WebSocket 客户端。登陆、心跳和对端查询在本层处理。
 class WssClient {
 public:
   static WssClient& GetInstance();
@@ -46,10 +46,7 @@ public:
   void Start(const std::string& connect_host, const std::string& server_name,
              const std::string& client_id, const std::string& display_name);
 
-  void SetBusinessHandler(std::function<void(const std::string& payload)> handler);
   void SetPeerInfoHandler(std::function<void(const PeerInfo& info)> handler);
-  void SendBusiness(std::string payload);
-  void SendRelay(const std::string& target_id, std::string payload);
   PeerInfo QueryPeer(const std::string& client_id);
 
   // UDP 心跳应答里的公网地址。
@@ -77,7 +74,6 @@ private:
   void OnWrite(beast::error_code ec, std::size_t bytes_transferred);
   void ArmHeartbeat();
   void OnHeartbeat(beast::error_code ec);
-  void DeliverBusiness(const std::string& payload);
 
   net::io_context ioc_;
   ssl::context ssl_ctx_;
@@ -102,7 +98,6 @@ private:
   std::mutex ipv6_mu_;
 
   std::mutex business_mu_;
-  std::function<void(const std::string&)> business_handler_;
   std::function<void(const PeerInfo&)> peer_info_handler_;
 
   std::mutex query_mu_;

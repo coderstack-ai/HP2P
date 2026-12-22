@@ -1,6 +1,7 @@
 add_library(client-core STATIC
   client-core-export.cc
   msg.cc
+  quic/quic_engine.cc
   wss/wss_client.cc
   udp/udp_client.cc
   mul/mul.cc
@@ -21,7 +22,8 @@ target_include_directories(client-core
     "${CMAKE_CURRENT_SOURCE_DIR}/wss"
     "${CMAKE_CURRENT_SOURCE_DIR}/udp"
     "${CMAKE_CURRENT_SOURCE_DIR}/mul"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ipv6")
+    "${CMAKE_CURRENT_SOURCE_DIR}/ipv6"
+    "${CMAKE_CURRENT_SOURCE_DIR}/quic")
 
 find_package(OpenSSL REQUIRED)
 
@@ -35,7 +37,7 @@ target_link_libraries(client-core
     Threads::Threads)
 
 if(WIN32)
-  target_link_libraries(client-core PRIVATE iphlpapi)
+  target_link_libraries(client-core PRIVATE iphlpapi ws2_32)
 endif()
 
 set_target_properties(client-core PROPERTIES

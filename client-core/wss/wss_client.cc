@@ -65,69 +65,9 @@ void WssClient::SetIpv6Info(const std::string& address, unsigned short port) {
   ipv6_port_ = port;
 }
 
-void WssClient::SetBusinessHandler(
-    std::function<void(const std::string &payload)> handler) {
-  std::lock_guard<std::mutex> lock(business_mu_);
-  business_handler_ = std::move(handler);
-}
-
 void WssClient::SetPeerInfoHandler(std::function<void(const PeerInfo &info)> handler) {
   std::lock_guard<std::mutex> lock(business_mu_);
   peer_info_handler_ = std::move(handler);
-}
-
-void WssClient::DeliverBusiness(const std::string &payload) {
-  std::function<void(const std::string &)> handler;
-  {
-    std::lock_guard<std::mutex> lock(business_mu_);
-    handler = business_handler_;
-  }
-  if (handler) {
-    handler(payload);
-  }
-}
-
-void WssClient::SendBusiness(std::string payload) {
-  if (!running_.load()) {
-    throw std::runtime_error("not connected");
-  }
-  if (payload.size() > kMaxMessageBytes) {
-    throw std::runtime_error("message too large");
-  }
-  net::post(ioc_, [this, payload = std::move(payload)] {
-    if (closing_ || !logged_in_) {
-      return;
-    }
-    const auto bytes =
-        EncodePayload(hybrid::p2p::MESSAGE_TYPE_BUSINESS, payload);
-    if (bytes.empty()) {
-      LOG_INFO("{} write: encode business failed", remote_);
-      return;
-    }
-    Enqueue(bytes);
-  });
-}
-
-void WssClient::SendRelay(const std::string& target_id, std::string payload) {
-  if (!running_.load()) {
-    throw std::runtime_error("not connected");
-  }
-  if (target_id.empty() || payload.size() > kMaxMessageBytes) {
-    throw std::runtime_error("invalid relay");
-  }
-  hybrid::p2p::Relay relay;
-  relay.set_target_id(target_id);
-  relay.set_payload(payload);
-  const auto bytes = EncodeMessage(hybrid::p2p::MESSAGE_TYPE_RELAY, relay);
-  if (bytes.empty()) {
-    throw std::runtime_error("encode relay failed");
-  }
-  net::post(ioc_, [this, bytes] {
-    if (closing_ || !logged_in_) {
-      return;
-    }
-    Enqueue(bytes);
-  });
 }
 
 PeerInfo WssClient::QueryPeer(const std::string& client_id) {
@@ -402,14 +342,6 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
     }
     LOG_INFO("{} error: {}", remote_, error.message());
     Fail(error.message());
-    return;
-  }
-  case hybrid::p2p::MESSAGE_TYPE_BUSINESS: {
-    if (!logged_in_) {
-      Fail("login required");
-      return;
-    }
-    DeliverBusiness(envelope.payload());
     return;
   }
   case hybrid::p2p::MESSAGE_TYPE_PEER_INFO: {

@@ -7,9 +7,7 @@
 #include <boost/asio/io_context.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,10 +22,6 @@ public:
 
   // 已经在监听时直接返回。udp_port 写进登陆应答，供客户端打洞。
   void Start(std::uint16_t port, std::uint16_t udp_port);
-
-  // 业务消息的原始 payload。由业务层解码。
-  void SetBusinessHandler(std::function<void(const std::string& client_id, const std::string& payload)> handler);
-  void DeliverBusiness(const std::string& client_id, const std::string& payload);
 
 private:
   WsServer() = default;
@@ -45,8 +39,6 @@ private:
   unsigned short udp_port_ = 0;
   int threads_ = 0;
   int heartbeat_timeout_ms_ = 60000;
-  std::mutex business_mu_;
-  std::function<void(const std::string&, const std::string&)> business_handler_;
 };
 
 #endif

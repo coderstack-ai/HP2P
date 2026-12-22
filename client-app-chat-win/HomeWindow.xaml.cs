@@ -35,10 +35,10 @@ public sealed partial class HomeWindow : Window
     private CursorPoint _cursorStart;
     private PointInt32 _windowStart;
     private SizeInt32 _fixedSize;
-    private string? _selectedPeerId;
-    private string? _lanPeerId;
+    private string? _selectedSessionId;
+    private string? _lanSessionId;
     private string _lanPeerTitle = "";
-    private string? _contactPeerId;
+    private string? _contactSessionId;
     private string _contactPeerTitle = "";
     private string? _groupId;
     private string _groupTitle = "";
@@ -49,6 +49,7 @@ public sealed partial class HomeWindow : Window
     private DispatcherTimer? _chatTimer;
     private int _loadedMessageCount;
     private long _loadedLastSentMs;
+    private int _loadedLastStatus;
 
     public HomeWindow(string account)
     {
@@ -234,7 +235,7 @@ public sealed partial class HomeWindow : Window
         CenterOnScreen();
         try
         {
-            ApplyDisplayName(ChatCore.GetDisplayName());
+            ApplyDisplayName(ChatCore.GetAccountName());
             ShowPlaceholderPane();
             RefreshLists();
         }
@@ -248,7 +249,7 @@ public sealed partial class HomeWindow : Window
         _nav = HomeNav.Chats;
         ResetLanPull();
         SetNavState();
-        if (string.IsNullOrEmpty(_selectedPeerId))
+        if (string.IsNullOrEmpty(_selectedSessionId))
         {
             ShowPlaceholderPane();
         }
@@ -287,7 +288,7 @@ public sealed partial class HomeWindow : Window
 
     private void ShowPlaceholderPane()
     {
-        _selectedPeerId = null;
+        _selectedSessionId = null;
         SessionList.SelectedItem = null;
         ChatTitle.Text = "";
         _messages.Clear();
@@ -303,9 +304,9 @@ public sealed partial class HomeWindow : Window
         ContactProfilePane.Visibility = Visibility.Collapsed;
         GroupProfilePane.Visibility = Visibility.Collapsed;
         PlaceholderPane.Visibility = Visibility.Visible;
-        _lanPeerId = null;
+        _lanSessionId = null;
         _lanPeerTitle = "";
-        _contactPeerId = null;
+        _contactSessionId = null;
         _contactPeerTitle = "";
         _groupId = null;
         _groupTitle = "";
@@ -323,14 +324,14 @@ public sealed partial class HomeWindow : Window
 
     private void ShowLanProfile(SessionItem item)
     {
-        _lanPeerId = item.PeerId;
+        _lanSessionId = item.SessionId;
         _lanPeerTitle = item.Title;
-        _selectedPeerId = item.PeerId;
+        _selectedSessionId = item.SessionId;
         LanProfileAvatar.Text = FirstChar(item.Title);
         LanProfileName.Text = item.Title;
-        LanProfileId.Text = item.PeerId;
+        LanProfileId.Text = item.SessionId;
         LanProfileStatus.Text = "";
-        LanProfileButton.Content = IsFriend(item.PeerId) ? "发送消息" : "添加到通讯录";
+        LanProfileButton.Content = IsFriend(item.SessionId) ? "发送消息" : "添加到通讯录";
         PlaceholderPane.Visibility = Visibility.Collapsed;
         ChatPane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Collapsed;
@@ -340,12 +341,12 @@ public sealed partial class HomeWindow : Window
 
     private void ShowContactProfile(SessionItem item)
     {
-        _contactPeerId = item.PeerId;
+        _contactSessionId = item.SessionId;
         _contactPeerTitle = item.Title;
-        _selectedPeerId = item.PeerId;
+        _selectedSessionId = item.SessionId;
         ContactProfileAvatar.Text = FirstChar(item.Title);
         ContactProfileName.Text = item.Title;
-        ContactProfileId.Text = item.PeerId;
+        ContactProfileId.Text = item.SessionId;
         PlaceholderPane.Visibility = Visibility.Collapsed;
         ChatPane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Collapsed;
@@ -355,14 +356,14 @@ public sealed partial class HomeWindow : Window
 
     private void ShowGroupProfile(SessionItem item)
     {
-        _groupId = item.PeerId;
+        _groupId = item.SessionId;
         _groupTitle = item.Title;
-        _selectedPeerId = item.PeerId;
+        _selectedSessionId = item.SessionId;
         GroupProfileAvatar.Text = FirstChar(item.Title);
         GroupProfileName.Text = item.Title;
-        GroupProfileId.Text = item.PeerId;
+        GroupProfileId.Text = item.SessionId;
         GroupProfileMembers.Text = item.Preview;
-        var ownGroup = IsOwnGroup(item.PeerId);
+        var ownGroup = IsOwnGroup(item.SessionId);
         SetGroupNameButton.Visibility = ownGroup ? Visibility.Visible : Visibility.Collapsed;
         DeleteGroupButton.Visibility = ownGroup ? Visibility.Visible : Visibility.Collapsed;
         PlaceholderPane.Visibility = Visibility.Collapsed;
@@ -467,7 +468,7 @@ public sealed partial class HomeWindow : Window
 
     private void OnSetContactRemark(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_contactPeerId))
+        if (string.IsNullOrEmpty(_contactSessionId))
         {
             return;
         }
@@ -485,14 +486,14 @@ public sealed partial class HomeWindow : Window
 
     private void OnSaveRemark(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_contactPeerId))
+        if (string.IsNullOrEmpty(_contactSessionId))
         {
             return;
         }
         try
         {
             var remark = (RemarkBox.Text ?? "").Trim();
-            ChatCore.AddFriend(_contactPeerId, remark);
+            ChatCore.AddFriend(_contactSessionId, remark);
             _contactPeerTitle = remark;
             ContactProfileAvatar.Text = FirstChar(remark);
             ContactProfileName.Text = remark;
@@ -508,7 +509,7 @@ public sealed partial class HomeWindow : Window
 
     private void OnDeleteContact(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_contactPeerId))
+        if (string.IsNullOrEmpty(_contactSessionId))
         {
             return;
         }
@@ -525,13 +526,13 @@ public sealed partial class HomeWindow : Window
 
     private void OnConfirmDeleteFriend(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_contactPeerId))
+        if (string.IsNullOrEmpty(_contactSessionId))
         {
             return;
         }
         try
         {
-            ChatCore.DeleteFriend(_contactPeerId);
+            ChatCore.DeleteFriend(_contactSessionId);
             DeleteFriendPanel.Visibility = Visibility.Collapsed;
             DeleteFriendStatus.Text = "";
             ShowPlaceholderPane();
@@ -545,21 +546,21 @@ public sealed partial class HomeWindow : Window
 
     private void OnContactSendMessage(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_contactPeerId))
+        if (string.IsNullOrEmpty(_contactSessionId))
         {
             return;
         }
         _nav = HomeNav.Chats;
         SetNavState();
-        OpenChat(_contactPeerId, _contactPeerTitle);
+        OpenChat(_contactSessionId, _contactPeerTitle);
         RefreshLists();
     }
 
-    private bool IsFriend(string peerId)
+    private bool IsFriend(string sessionId)
     {
         foreach (var friend in ChatCore.GetFriends())
         {
-            if (friend.FriendId == peerId)
+            if (friend.FriendId == sessionId)
             {
                 return true;
             }
@@ -569,22 +570,22 @@ public sealed partial class HomeWindow : Window
 
     private void OnLanProfileAction(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_lanPeerId))
+        if (string.IsNullOrEmpty(_lanSessionId))
         {
             return;
         }
         try
         {
-            if (IsFriend(_lanPeerId))
+            if (IsFriend(_lanSessionId))
             {
                 _nav = HomeNav.Chats;
                 SetNavState();
-                OpenChat(_lanPeerId, _lanPeerTitle);
+                OpenChat(_lanSessionId, _lanPeerTitle);
                 RefreshLists();
                 return;
             }
-            var remark = string.IsNullOrEmpty(_lanPeerTitle) ? _lanPeerId : _lanPeerTitle;
-            ChatCore.AddFriend(_lanPeerId, remark);
+            var remark = string.IsNullOrEmpty(_lanPeerTitle) ? _lanSessionId : _lanPeerTitle;
+            ChatCore.AddFriend(_lanSessionId, remark);
             LanProfileButton.Content = "发送消息";
             LanProfileStatus.Text = "";
         }
@@ -713,29 +714,13 @@ public sealed partial class HomeWindow : Window
 
     private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
-    private void OnOpenLog(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var path = ChatCore.GetLogPath();
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = path,
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception)
-        {
-        }
-    }
-
     private void OnToggleSettings(object sender, RoutedEventArgs e)
     {
         NameBox.Text = _displayName;
         SettingsStatus.Text = "";
         try
         {
-            BlockStrangerBox.IsChecked = ChatCore.GetSetting("block_stranger_message") == "1";
+            BlockStrangerBox.IsChecked = ChatCore.GetAccountSetting("block_stranger_message") == "1";
         }
         catch (Exception)
         {
@@ -756,8 +741,8 @@ public sealed partial class HomeWindow : Window
         try
         {
             var name = (NameBox.Text ?? "").Trim();
-            ChatCore.SetDisplayName(name);
-            ChatCore.SetSetting("block_stranger_message",
+            ChatCore.SetAccountName(name);
+            ChatCore.SetAccountSetting("block_stranger_message",
                 BlockStrangerBox.IsChecked == true ? "1" : "0");
             ApplyDisplayName(name);
             SettingsStatus.Text = "";
@@ -908,7 +893,7 @@ public sealed partial class HomeWindow : Window
         {
             return;
         }
-        OpenChat(item.PeerId, item.Title);
+        OpenExistingChat(item.SessionId, item.Title);
     }
 
     private void OnChatContextRequested(UIElement sender, ContextRequestedEventArgs e)
@@ -1069,31 +1054,27 @@ public sealed partial class HomeWindow : Window
         await reader.LoadAsync((uint)output.Size);
         var bytes = new byte[output.Size];
         reader.ReadBytes(bytes);
-        await SendChatBytesAsync("paste.png", bytes);
+        await SendChatBytesAsync(bytes);
     }
 
     private async Task SendChatFileAsync(string path)
     {
-        if (string.IsNullOrEmpty(_selectedPeerId) || string.IsNullOrEmpty(path))
+        if (string.IsNullOrEmpty(_selectedSessionId) || string.IsNullOrEmpty(path))
         {
             return;
         }
-        var peerId = _selectedPeerId;
-        await Task.Run(() => ChatCore.SendFile(peerId, path));
-        LoadMessages(peerId);
-        RefreshLists();
+        var sessionId = _selectedSessionId;
+        await SendAndRefreshAsync(sessionId, () => ChatCore.SendFile(sessionId, path));
     }
 
-    private async Task SendChatBytesAsync(string filename, byte[] bytes)
+    private async Task SendChatBytesAsync(byte[] bytes)
     {
-        if (string.IsNullOrEmpty(_selectedPeerId) || bytes.Length == 0)
+        if (string.IsNullOrEmpty(_selectedSessionId) || bytes.Length == 0)
         {
             return;
         }
-        var peerId = _selectedPeerId;
-        await Task.Run(() => ChatCore.SendBytes(peerId, filename, bytes));
-        LoadMessages(peerId);
-        RefreshLists();
+        var sessionId = _selectedSessionId;
+        await SendAndRefreshAsync(sessionId, () => ChatCore.SendBytes(sessionId, bytes));
     }
 
     private static bool IsImageFile(string name)
@@ -1107,9 +1088,9 @@ public sealed partial class HomeWindow : Window
                ext.Equals(".webp", StringComparison.OrdinalIgnoreCase);
     }
 
-    private void OnSend(object sender, RoutedEventArgs e)
+    private async void OnSend(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_selectedPeerId))
+        if (string.IsNullOrEmpty(_selectedSessionId))
         {
             return;
         }
@@ -1118,16 +1099,30 @@ public sealed partial class HomeWindow : Window
         {
             return;
         }
-        try
+        var sessionId = _selectedSessionId;
+        InputBox.Text = "";
+        await SendAndRefreshAsync(sessionId, () => ChatCore.SendMessage(sessionId, body));
+    }
+
+    private async Task SendAndRefreshAsync(string sessionId, Action send)
+    {
+        var task = Task.Run(() =>
         {
-            ChatCore.SendMessage(_selectedPeerId, body);
-            InputBox.Text = "";
-            LoadMessages(_selectedPeerId);
-            RefreshLists();
-        }
-        catch (Exception)
+            try
+            {
+                send();
+            }
+            catch (Exception)
+            {
+            }
+        });
+        while (!task.IsCompleted)
         {
+            LoadMessages(sessionId);
+            await Task.WhenAny(task, Task.Delay(80));
         }
+        LoadMessages(sessionId);
+        RefreshLists();
     }
 
     private void RefreshLists()
@@ -1159,20 +1154,20 @@ public sealed partial class HomeWindow : Window
         }
         else
         {
-            foreach (var conversation in ChatCore.GetConversations())
+            foreach (var conversation in ChatCore.GetSessions())
             {
                 var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
                 _allSessions.Add(new SessionItem(
-                    conversation.Obj,
+                    conversation.SessionId.ToString(),
                     conversation.Title,
                     preview,
                     FormatListTime(conversation.UpdatedAtMs)));
             }
         }
         ApplyFilter();
-        if (_nav == HomeNav.Chats && !string.IsNullOrEmpty(_selectedPeerId))
+        if (_nav == HomeNav.Chats && !string.IsNullOrEmpty(_selectedSessionId))
         {
-            LoadMessages(_selectedPeerId);
+            LoadMessages(_selectedSessionId);
         }
     }
 
@@ -1184,17 +1179,17 @@ public sealed partial class HomeWindow : Window
         {
             if (query.Length == 0 ||
                 item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                item.PeerId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Preview.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 _sessions.Add(item);
             }
         }
-        if (!string.IsNullOrEmpty(_selectedPeerId))
+        if (!string.IsNullOrEmpty(_selectedSessionId))
         {
             foreach (var item in _sessions)
             {
-                if (item.PeerId == _selectedPeerId)
+                if (item.SessionId == _selectedSessionId)
                 {
                     SessionList.SelectedItem = item;
                     break;
@@ -1203,11 +1198,15 @@ public sealed partial class HomeWindow : Window
         }
     }
 
-    private void OpenChat(string peerId, string title)
+    private void OpenChat(string obj, string title)
     {
-        ChatCore.EnsureSession(peerId);
+        OpenExistingChat(ChatCore.EnsureSession(obj), title);
+    }
+
+    private void OpenExistingChat(string sessionId, string title)
+    {
         ShowChatPane();
-        _selectedPeerId = peerId;
+        _selectedSessionId = sessionId;
         ChatTitle.Text = title;
         InputBox.IsEnabled = true;
         SendButton.IsEnabled = true;
@@ -1215,21 +1214,23 @@ public sealed partial class HomeWindow : Window
         VideoButton.IsEnabled = true;
         FileButton.IsEnabled = true;
         _loadedMessageCount = -1;
-        LoadMessages(peerId);
+        LoadMessages(sessionId);
         StartChatTimer();
     }
 
-    private void LoadMessages(string peerId)
+    private void LoadMessages(string sessionId)
     {
-        var messages = ChatCore.GetMessages(peerId);
+        var messages = ChatCore.GetMessages(sessionId);
         var lastSentMs = messages.Count == 0 ? 0 : messages[^1].SentAtMs;
+        var lastStatus = messages.Count == 0 ? 0 : messages[^1].Status;
         if (messages.Count == _loadedMessageCount && lastSentMs == _loadedLastSentMs &&
-            _messages.Count == messages.Count)
+            lastStatus == _loadedLastStatus && _messages.Count == messages.Count)
         {
             return;
         }
         _loadedMessageCount = messages.Count;
         _loadedLastSentMs = lastSentMs;
+        _loadedLastStatus = lastStatus;
         _messages.Clear();
         long lastShownMs = 0;
         foreach (var message in messages)
@@ -1246,7 +1247,9 @@ public sealed partial class HomeWindow : Window
                 FirstChar(_displayName),
                 FormatChatTime(message.SentAtMs),
                 mine,
-                showTime));
+                showTime,
+                message.Status,
+                message.Via));
         }
         if (_messages.Count > 0)
         {
@@ -1269,18 +1272,19 @@ public sealed partial class HomeWindow : Window
         _chatTimer?.Stop();
         _loadedMessageCount = 0;
         _loadedLastSentMs = 0;
+        _loadedLastStatus = 0;
     }
 
     private void OnChatTimerTick(object? sender, object e)
     {
-        if (string.IsNullOrEmpty(_selectedPeerId) || ChatPane.Visibility != Visibility.Visible)
+        if (string.IsNullOrEmpty(_selectedSessionId) || ChatPane.Visibility != Visibility.Visible)
         {
             return;
         }
         try
         {
             var before = _loadedMessageCount;
-            LoadMessages(_selectedPeerId);
+            LoadMessages(_selectedSessionId);
             if (_loadedMessageCount != before)
             {
                 RefreshLists();
@@ -1302,7 +1306,7 @@ public sealed partial class HomeWindow : Window
 
     private async Task SendPickedFileAsync(params string[] filters)
     {
-        if (string.IsNullOrEmpty(_selectedPeerId))
+        if (string.IsNullOrEmpty(_selectedSessionId))
         {
             return;
         }
@@ -1319,10 +1323,8 @@ public sealed partial class HomeWindow : Window
             {
                 return;
             }
-            var peerId = _selectedPeerId;
-            await Task.Run(() => ChatCore.SendFile(peerId, file.Path));
-            LoadMessages(peerId);
-            RefreshLists();
+            var sessionId = _selectedSessionId;
+            await SendAndRefreshAsync(sessionId, () => ChatCore.SendFile(sessionId, file.Path));
         }
         catch (Exception)
         {
@@ -1466,16 +1468,16 @@ public sealed partial class HomeWindow : Window
 
     public sealed class SessionItem
     {
-        public SessionItem(string peerId, string title, string preview, string timeText)
+        public SessionItem(string sessionId, string title, string preview, string timeText)
         {
-            PeerId = peerId;
+            SessionId = sessionId;
             Title = title;
             Preview = preview;
             TimeText = timeText;
             Avatar = FirstChar(title);
         }
 
-        public string PeerId { get; }
+        public string SessionId { get; }
         public string Title { get; }
         public string Preview { get; }
         public string TimeText { get; }
@@ -1484,7 +1486,7 @@ public sealed partial class HomeWindow : Window
 
     public sealed class MessageItem
     {
-        public MessageItem(string body, string avatar, string mineAvatar, string timeText, bool mine, bool showTime)
+        public MessageItem(string body, string avatar, string mineAvatar, string timeText, bool mine, bool showTime, int status, string via)
         {
             Body = body;
             Avatar = avatar;
@@ -1493,6 +1495,10 @@ public sealed partial class HomeWindow : Window
             TimeVisibility = showTime ? Visibility.Visible : Visibility.Collapsed;
             PeerVisibility = mine ? Visibility.Collapsed : Visibility.Visible;
             MineVisibility = mine ? Visibility.Visible : Visibility.Collapsed;
+            SendingVisibility = mine && status == 0 ? Visibility.Visible : Visibility.Collapsed;
+            FailedVisibility = mine && status == 2 ? Visibility.Visible : Visibility.Collapsed;
+            ViaText = mine && status == 1 ? via : "";
+            ViaVisibility = string.IsNullOrEmpty(ViaText) ? Visibility.Collapsed : Visibility.Visible;
             PeerAlignment = HorizontalAlignment.Left;
             MineAlignment = HorizontalAlignment.Right;
             TextVisibility = Visibility.Visible;
@@ -1558,6 +1564,10 @@ public sealed partial class HomeWindow : Window
         public Visibility TimeVisibility { get; }
         public Visibility PeerVisibility { get; }
         public Visibility MineVisibility { get; }
+        public Visibility SendingVisibility { get; }
+        public Visibility FailedVisibility { get; }
+        public string ViaText { get; }
+        public Visibility ViaVisibility { get; }
         public HorizontalAlignment PeerAlignment { get; }
         public HorizontalAlignment MineAlignment { get; }
         public Visibility TextVisibility { get; private set; }

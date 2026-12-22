@@ -2,8 +2,7 @@ syntax = "proto3";
 
 package hybrid.p2p;
 
-// 一条 WebSocket 二进制帧。server-core 只识别三类：
-// 登陆、心跳在本层解码；业务 payload 原样交给业务层。
+// 一条 WebSocket 二进制帧。server-core 处理登陆、心跳和对端查询。
 message Envelope {
   MessageType type = 1;
   bytes payload = 2;
@@ -17,14 +16,10 @@ enum MessageType {
   MESSAGE_TYPE_LOGIN_ACK = 2;
   MESSAGE_TYPE_HEARTBEAT = 3;
   MESSAGE_TYPE_HEARTBEAT_ACK = 4;
-  // payload 不在 server-core 解码。
-  MESSAGE_TYPE_BUSINESS = 5;
   MESSAGE_TYPE_ERROR = 6;
   // 查询对端是否在线，以及对方上报的地址。
   MESSAGE_TYPE_PEER_QUERY = 7;
   MESSAGE_TYPE_PEER_INFO = 8;
-  // 直连失败后由服务器转发给目标客户端。
-  MESSAGE_TYPE_RELAY = 9;
 }
 
 message Login {
@@ -69,9 +64,4 @@ message PeerInfo {
   uint32 ipv4_port = 4;
   string ipv6 = 5;
   uint32 ipv6_port = 6;
-}
-
-message Relay {
-  string target_id = 1;
-  bytes payload = 2;
 }
