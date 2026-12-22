@@ -1,6 +1,5 @@
 #include "client-core-export.h"
 
-#include "ipv6_server.h"
 #include "logger.h"
 #include "msg.h"
 #include "mul.h"
@@ -32,11 +31,12 @@ static void CopyField(char *dest, std::size_t capacity,
 
 extern "C" int ClientCoreCreate(const char *connect_host,
                                 const char *server_name, const char *client_id,
-                                const char *display_name,
+                                const char *client_name,
                                 const char *broadcast_type,
                                 ClientCoreBusinessFn fn, void *user) {
   try {
-    if (!connect_host || !client_id) {
+    if (!connect_host || !server_name || !client_id || !client_name ||
+        !broadcast_type) {
       throw std::runtime_error("missing host or client id");
     }
     if (!fn) {
@@ -49,15 +49,11 @@ extern "C" int ClientCoreCreate(const char *connect_host,
           });
     }
     Msg::GetInstance().Start(client_id);
-    Ipv6Server::GetInstance().Start();
-    const char *name =
-        (server_name && server_name[0] != '\0') ? server_name : connect_host;
-    Mul::GetInstance().Start(client_id, display_name ? display_name : "",
-                             broadcast_type ? broadcast_type : "", name,
-                             Msg::GetInstance().LanPort());
+    Mul::GetInstance().Start(client_id, client_name, broadcast_type,
+                             server_name);
     UdpClient::GetInstance().Start(connect_host);
-    WssClient::GetInstance().Start(connect_host, name, client_id,
-                                   display_name ? display_name : "");
+    WssClient::GetInstance().Start(connect_host, server_name, client_id,
+                                   client_name);
     SetLastError("");
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());

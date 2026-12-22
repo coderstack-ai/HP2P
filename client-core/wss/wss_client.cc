@@ -1,16 +1,31 @@
 #include "wss_client.h"
 
 #include "udp_client.h"
+#include "udp_server.h"
 #include "codec.h"
 #include "logger.h"
 
+#include <boost/asio/ip/address_v6.hpp>
 #include <boost/asio/ssl/host_name_verification.hpp>
 #include <openssl/ssl.h>
 
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
 
 namespace {
 
@@ -23,6 +38,94 @@ std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
+}
+
+bool IsGlobalIpv6(const boost::asio::ip::address_v6 &address) {
+  if (address.is_unspecified() || address.is_loopback() ||
+      address.is_link_local() || address.is_multicast() ||
+      address.is_v4_mapped()) {
+    return false;
+  }
+  const auto bytes = address.to_bytes();
+  return (bytes[0] & 0xe0) == 0x20;
+}
+
+boost::asio::ip::address_v6 FindGlobalIpv6() {
+  boost::asio::ip::address_v6 best;
+  int best_rank = 0;
+
+#if defined(_WIN32)
+  ULONG size = 15 * 1024;
+  std::vector<unsigned char> buffer(size);
+  auto *addresses = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+  const ULONG flags =
+      GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG result = GetAdaptersAddresses(AF_INET6, flags, nullptr, addresses, &size);
+  if (result == ERROR_BUFFER_OVERFLOW) {
+    buffer.resize(size);
+    addresses = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+    result = GetAdaptersAddresses(AF_INET6, flags, nullptr, addresses, &size);
+  }
+  if (result != ERROR_SUCCESS) {
+    return {};
+  }
+  for (auto *adapter = addresses; adapter != nullptr; adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp) {
+      continue;
+    }
+    for (auto *unicast = adapter->FirstUnicastAddress; unicast != nullptr;
+         unicast = unicast->Next) {
+      if (unicast->Address.lpSockaddr == nullptr ||
+          unicast->Address.lpSockaddr->sa_family != AF_INET6) {
+        continue;
+      }
+      const auto *raw =
+          reinterpret_cast<sockaddr_in6 *>(unicast->Address.lpSockaddr);
+      boost::asio::ip::address_v6::bytes_type bytes{};
+      std::memcpy(bytes.data(), &raw->sin6_addr, bytes.size());
+      const auto ipv6 =
+          boost::asio::ip::address_v6(bytes, raw->sin6_scope_id);
+      if (!IsGlobalIpv6(ipv6)) {
+        continue;
+      }
+      const int rank =
+          unicast->SuffixOrigin == IpSuffixOriginRandom ? 1 : 2;
+      if (rank > best_rank) {
+        best = ipv6;
+        best_rank = rank;
+      }
+    }
+  }
+#else
+  ifaddrs *interfaces = nullptr;
+  if (getifaddrs(&interfaces) != 0) {
+    return {};
+  }
+  for (auto *item = interfaces; item != nullptr; item = item->ifa_next) {
+    if (item->ifa_addr == nullptr || item->ifa_addr->sa_family != AF_INET6) {
+      continue;
+    }
+    if ((item->ifa_flags & IFF_UP) == 0) {
+      continue;
+    }
+    const auto *raw = reinterpret_cast<sockaddr_in6 *>(item->ifa_addr);
+    boost::asio::ip::address_v6::bytes_type bytes{};
+    std::memcpy(bytes.data(), &raw->sin6_addr, bytes.size());
+    const auto ipv6 = boost::asio::ip::address_v6(bytes, raw->sin6_scope_id);
+    if (!IsGlobalIpv6(ipv6)) {
+      continue;
+    }
+    best = ipv6;
+    best_rank = 2;
+    break;
+  }
+  freeifaddrs(interfaces);
+#endif
+
+  if (best_rank == 0) {
+    return {};
+  }
+  return best;
 }
 
 } // namespace
@@ -57,12 +160,6 @@ void WssClient::SetPublicAddress(const std::string& ip, unsigned short port) {
   std::lock_guard<std::mutex> lock(public_mu_);
   public_ip_ = ip;
   public_port_ = port;
-}
-
-void WssClient::SetIpv6Info(const std::string& address, unsigned short port) {
-  std::lock_guard<std::mutex> lock(ipv6_mu_);
-  ipv6_address_ = address;
-  ipv6_port_ = port;
 }
 
 void WssClient::SetPeerInfoHandler(std::function<void(const PeerInfo &info)> handler) {
@@ -152,6 +249,19 @@ void WssClient::Start(const std::string &connect_host,
   server_name_ = server_name;
   client_id_ = client_id;
   display_name_ = display_name;
+  {
+    std::lock_guard<std::mutex> lock(ipv6_mu_);
+    const auto ipv6 = FindGlobalIpv6();
+    if (ipv6.is_unspecified()) {
+      ipv6_address_.clear();
+      ipv6_port_ = 0;
+      LOG_INFO("no global ipv6 address");
+    } else {
+      ipv6_address_ = ipv6.to_string();
+      ipv6_port_ = UdpServer::GetInstance().Port();
+      LOG_INFO("ipv6 address [{}]:{}", ipv6_address_, ipv6_port_);
+    }
+  }
   remote_.clear();
   closing_ = false;
   logged_in_ = false;

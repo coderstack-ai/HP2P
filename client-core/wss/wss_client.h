@@ -51,7 +51,6 @@ public:
 
   // UDP 心跳应答里的公网地址。
   void SetPublicAddress(const std::string& ip, unsigned short port);
-  void SetIpv6Info(const std::string& address, unsigned short port);
 
 private:
   WssClient();

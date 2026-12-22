@@ -1,11 +1,11 @@
 #include "msg.h"
 
-#include "ipv6_server.h"
-#include "mul.h"
-#include "quic_engine.h"
-#include "udp_client.h"
 #include "logger.h"
+#include "mul.h"
+#include "quic.h"
 #include "udp/udp.pb.h"
+#include "udp_client.h"
+#include "udp_server.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -25,7 +25,8 @@ std::int64_t NowMs() {
 }
 
 template <typename Message>
-std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) {
+std::string EncodeDatagram(hybrid::udp::DatagramType type,
+                           const Message &message) {
   hybrid::udp::Datagram datagram;
   datagram.set_type(type);
   datagram.set_time_ms(NowMs());
@@ -58,21 +59,20 @@ void Msg::Start(const std::string &client_id) {
   }
   client_id_ = client_id;
 
-  Ipv6Server::GetInstance().Start();
-  QuicEngine::GetInstance().Start(client_id, Ipv6Server::GetInstance().Address());
-  lan_port_ = QuicEngine::GetInstance().LanPort();
-  if (!Ipv6Server::GetInstance().Address().empty() &&
-      QuicEngine::GetInstance().Ipv6Port() != 0) {
-    WssClient::GetInstance().SetIpv6Info(Ipv6Server::GetInstance().Address(),
-                                         QuicEngine::GetInstance().Ipv6Port());
-  }
+  UdpServer::GetInstance().Start();
+  UdpServer::GetInstance().SetHandler(
+      [this](const std::string &ip, unsigned short port,
+             const std::string &bytes) { OnUdpPacket(ip, port, bytes); });
 
   QuicEngine::GetInstance().SetMessageHandler(
       [this](const std::string &payload) { Deliver(payload); });
-  UdpClient::GetInstance().SetPeerHandler(
-      [this](const std::string &ip, unsigned short port, const std::string &bytes) {
-        OnUdpPacket(ip, port, bytes);
-      });
+  QuicEngine::GetInstance().SetAcceptHandler(
+      [this](std::shared_ptr<QuicConn> conn) { OnQuicAccepted(std::move(conn)); });
+  QuicEngine::GetInstance().SetPumpHandler([this] { PumpQuic(); });
+  QuicEngine::GetInstance().Start(client_id);
+  lan_port_ = QuicEngine::GetInstance().Port();
+  Mul::GetInstance().SetLanPort(lan_port_);
+
   WssClient::GetInstance().SetPeerInfoHandler(
       [this](const PeerInfo &info) { OnPeerInfo(info); });
   running_ = true;
@@ -101,10 +101,41 @@ void Msg::SetStreamHandler(
 
 unsigned short Msg::LanPort() const { return lan_port_; }
 
+std::shared_ptr<QuicConn> Msg::FindQuic(const std::string &account_id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  const auto found = quic_conns_.find(account_id);
+  if (found == quic_conns_.end() || !found->second || !found->second->Ready()) {
+    return nullptr;
+  }
+  return found->second;
+}
+
+bool Msg::ConnectQuic(const std::string &account_id, const std::string &ip,
+                      unsigned short port, bool ipv6, const std::string &via,
+                      bool punch) {
+  auto conn = std::make_shared<QuicConn>(client_id_);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    quic_conns_[account_id] = conn;
+  }
+  const bool ok = punch ? conn->ConnectPunched(account_id, ip, port)
+                        : conn->Connect(account_id, ip, port, ipv6, via);
+  if (ok) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  const auto found = quic_conns_.find(account_id);
+  if (found != quic_conns_.end() && found->second == conn) {
+    quic_conns_.erase(found);
+  }
+  return false;
+}
+
 bool Msg::EnsureQuic(const std::string &account_id, std::string *via) {
-  if (QuicEngine::GetInstance().HasConnection(account_id)) {
+  std::lock_guard<std::mutex> connect_lock(connect_mu_);
+  if (auto conn = FindQuic(account_id)) {
     if (via != nullptr) {
-      *via = QuicEngine::GetInstance().Via(account_id);
+      *via = conn->Via();
     }
     return true;
   }
@@ -112,8 +143,7 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via) {
   std::string lan_ip;
   unsigned short lan_port = 0;
   if (FindLan(account_id, &lan_ip, &lan_port) &&
-      QuicEngine::GetInstance().Connect(account_id, lan_ip, lan_port, false,
-                                        "LAN")) {
+      ConnectQuic(account_id, lan_ip, lan_port, false, "LAN", false)) {
     if (via != nullptr) {
       *via = "LAN";
     }
@@ -122,16 +152,14 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via) {
 
   const PeerInfo info = WssClient::GetInstance().QueryPeer(account_id);
   if (info.online && !info.ipv6.empty() && info.ipv6_port != 0 &&
-      QuicEngine::GetInstance().Connect(account_id, info.ipv6, info.ipv6_port,
-                                        true, "IPV6")) {
+      ConnectQuic(account_id, info.ipv6, info.ipv6_port, true, "IPV6", false)) {
     if (via != nullptr) {
       *via = "IPV6";
     }
     return true;
   }
   if (info.online && PunchAndWait(info) &&
-      QuicEngine::GetInstance().ConnectPunched(account_id, info.ipv4,
-                                               info.ipv4_port)) {
+      ConnectQuic(account_id, info.ipv4, info.ipv4_port, false, "UDP", true)) {
     if (via != nullptr) {
       *via = "UDP";
     }
@@ -148,8 +176,13 @@ std::string Msg::Send(const std::string &account_id, std::string payload) {
     throw std::runtime_error("invalid send");
   }
   std::string via;
-  if (EnsureQuic(account_id, &via) &&
-      QuicEngine::GetInstance().SendAppMessage(account_id, payload)) {
+  auto conn = FindQuic(account_id);
+  if ((!conn && EnsureQuic(account_id, &via))) {
+    conn = FindQuic(account_id);
+  } else if (conn && via.empty()) {
+    via = conn->Via();
+  }
+  if (conn && conn->SendAppMessage(payload)) {
     return via.empty() ? "LAN" : via;
   }
   const PeerInfo info = WssClient::GetInstance().QueryPeer(account_id);
@@ -159,8 +192,9 @@ std::string Msg::Send(const std::string &account_id, std::string payload) {
   throw std::runtime_error("无法建立连接");
 }
 
-std::string Msg::SendMedia(const std::string &account_id, const std::string &kind,
-                           const std::string &name, const std::string &bytes) {
+std::string Msg::SendMedia(const std::string &account_id,
+                           const std::string &kind, const std::string &name,
+                           const std::string &bytes) {
   if (!running_) {
     throw std::runtime_error("not connected");
   }
@@ -168,8 +202,13 @@ std::string Msg::SendMedia(const std::string &account_id, const std::string &kin
     throw std::runtime_error("invalid media");
   }
   std::string via;
-  if (EnsureQuic(account_id, &via) &&
-      QuicEngine::GetInstance().SendMedia(account_id, kind, name, bytes)) {
+  auto conn = FindQuic(account_id);
+  if ((!conn && EnsureQuic(account_id, &via))) {
+    conn = FindQuic(account_id);
+  } else if (conn && via.empty()) {
+    via = conn->Via();
+  }
+  if (conn && conn->SendMedia(kind, name, bytes)) {
     return via.empty() ? "LAN" : via;
   }
   throw std::runtime_error("quic media send failed");
@@ -181,16 +220,20 @@ bool Msg::SendRealtime(const std::string &account_id, int kind,
     return false;
   }
   std::string via;
-  return EnsureQuic(account_id, &via) &&
-         QuicEngine::GetInstance().SendRealtime(account_id, kind, data, size);
+  auto conn = FindQuic(account_id);
+  if (!conn && EnsureQuic(account_id, &via)) {
+    conn = FindQuic(account_id);
+  }
+  return conn && conn->SendRealtime(kind, data, size);
 }
 
 bool Msg::FindLan(const std::string &account_id, std::string *ipv4,
                   unsigned short *port) {
   for (const auto &user : Mul::GetInstance().GetUsers()) {
-    if (user.client_id == account_id && !user.ipv4.empty() && user.msg_port != 0) {
-      *ipv4 = user.ipv4;
-      *port = user.msg_port;
+    if (user.client_id == account_id && !user.lan_ipv4.empty() &&
+        user.lan_port != 0) {
+      *ipv4 = user.lan_ipv4;
+      *port = user.lan_port;
       return true;
     }
   }
@@ -239,15 +282,56 @@ bool Msg::PunchAndWait(const PeerInfo &info) {
   return false;
 }
 
+void Msg::OnQuicAccepted(std::shared_ptr<QuicConn> conn) {
+  if (!conn) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  pending_quic_.push_back(std::move(conn));
+}
+
+void Msg::PumpQuic() {
+  std::vector<std::shared_ptr<QuicConn>> pending;
+  std::vector<std::shared_ptr<QuicConn>> conns;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    pending = pending_quic_;
+    for (const auto &item : quic_conns_) {
+      if (item.second) {
+        conns.push_back(item.second);
+      }
+    }
+  }
+  for (const auto &conn : pending) {
+    conn->Pump();
+  }
+  for (const auto &conn : conns) {
+    conn->Pump();
+  }
+
+  std::lock_guard<std::mutex> lock(mu_);
+  for (auto it = pending_quic_.begin(); it != pending_quic_.end();) {
+    if (!(*it)->Ready()) {
+      ++it;
+      continue;
+    }
+    const std::string account_id = (*it)->AccountId();
+    const auto found = quic_conns_.find(account_id);
+    if (found == quic_conns_.end() || !found->second || !found->second->Ready()) {
+      quic_conns_[account_id] = *it;
+    }
+    it = pending_quic_.erase(it);
+  }
+}
+
 void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
                       const std::string &bytes) {
-  if (bytes.empty() ||
-      bytes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+  if (bytes.empty() || bytes.size() > static_cast<std::size_t>(
+                                          std::numeric_limits<int>::max())) {
     return;
   }
   hybrid::udp::Datagram datagram;
   if (!datagram.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
-    QuicEngine::GetInstance().OnPunchedDatagram(ip, port, bytes);
     return;
   }
 
@@ -255,7 +339,6 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
     hybrid::udp::Punch punch;
     if (!punch.ParseFromString(datagram.payload()) ||
         !IsClientId(punch.client_id())) {
-      QuicEngine::GetInstance().OnPunchedDatagram(ip, port, bytes);
       return;
     }
     {
@@ -265,7 +348,8 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
     punch_cv.notify_all();
     hybrid::udp::Punch ack;
     ack.set_client_id(client_id_);
-    const auto reply = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK, ack);
+    const auto reply =
+        EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK, ack);
     if (!reply.empty()) {
       UdpClient::GetInstance().SendTo(ip, port, reply);
     }
@@ -275,7 +359,6 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
     hybrid::udp::Punch ack;
     if (!ack.ParseFromString(datagram.payload()) ||
         !IsClientId(ack.client_id())) {
-      QuicEngine::GetInstance().OnPunchedDatagram(ip, port, bytes);
       return;
     }
     {
@@ -283,9 +366,7 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
       udp_peers_[ack.client_id()] = true;
     }
     punch_cv.notify_all();
-    return;
   }
-  QuicEngine::GetInstance().OnPunchedDatagram(ip, port, bytes);
 }
 
 void Msg::Deliver(const std::string &payload) {

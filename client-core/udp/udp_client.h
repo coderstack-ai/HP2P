@@ -6,18 +6,14 @@
 #include <boost/asio/ip/udp.hpp>
 #include <boost/asio/steady_timer.hpp>
 
-#include <array>
 #include <atomic>
 #include <cstdint>
-#include <deque>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <utility>
 
-// 向服务器 UDP 端口打洞。Start 只创建线程，SetPort 之后才开始连接。
+// 向服务器 UDP 端口打洞。收发都走本机统一 UDP 端口。Start 只创建线程，SetPort 之后才开始连接。
 class UdpClient {
 public:
   static UdpClient& GetInstance();
@@ -28,9 +24,9 @@ public:
   // 已经启动时直接返回。
   void Start(const std::string& host);
   void SetPort(unsigned short port);
-  void SetPeerHandler(
-      std::function<void(const std::string& ip, unsigned short port, const std::string& bytes)> handler);
   void SendTo(const std::string& ip, unsigned short port, std::string bytes);
+  // 统一端口收到的报文先到这里。来自服务器的留下处理，其余转给 UDPServer。
+  void OnDatagram(const std::string& ip, unsigned short port, const std::string& bytes);
 
 private:
   UdpClient();
@@ -42,33 +38,24 @@ private:
   void OnResolve(const boost::system::error_code& ec,
                   boost::asio::ip::udp::resolver::results_type results);
   void SendHeartbeat();
-  void Enqueue(boost::asio::ip::udp::endpoint target, std::string bytes);
-  void StartWrite();
-  void OnSend(const boost::system::error_code& ec);
-  void DoReceive();
-  void OnReceive(const boost::system::error_code& ec, std::size_t bytes);
   void ArmTimer();
   void OnTimer(const boost::system::error_code& ec);
+  bool IsServer(const std::string& ip, unsigned short port) const;
+  void OnServerPacket(const std::string& bytes);
 
   boost::asio::io_context ioc_;
   std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
   boost::asio::ip::udp::resolver resolver_;
-  boost::asio::ip::udp::socket socket_;
   boost::asio::steady_timer timer_;
   std::thread worker_;
 
   std::string host_;
   std::string remote_;
-  std::array<char, 2048> inbound_{};
   unsigned short port_ = 0;
   boost::asio::ip::udp::endpoint server_;
-  boost::asio::ip::udp::endpoint remote_endpoint_;
-  std::deque<std::pair<boost::asio::ip::udp::endpoint, std::string>> queue_;
-  std::mutex handler_mu_;
-  std::function<void(const std::string&, unsigned short, const std::string&)> peer_handler_;
+  mutable std::mutex server_mu_;
 
   std::atomic<bool> running_{false};
-  bool writing_ = false;
   bool closing_ = false;
 };
 

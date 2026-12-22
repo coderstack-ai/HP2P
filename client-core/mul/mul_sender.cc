@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <utility>
 
-MulSender& MulSender::GetInstance() {
+MulSender &MulSender::GetInstance() {
   static MulSender instance;
   return instance;
 }
@@ -36,9 +36,11 @@ void MulSender::StopWorker() {
   running_.store(false);
 }
 
-void MulSender::Start(const std::string& group, unsigned short port, const std::string& client_id,
-                      const std::string& display_name, const std::string& broadcast_type,
-                      const std::string& server_name, unsigned short msg_port) {
+void MulSender::Start(const std::string &group, unsigned short port,
+                      const std::string &client_id,
+                      const std::string &display_name,
+                      const std::string &broadcast_type,
+                      const std::string &server_name) {
   if (client_id.empty()) {
     throw std::runtime_error("client id is empty");
   }
@@ -48,7 +50,6 @@ void MulSender::Start(const std::string& group, unsigned short port, const std::
     display_name_ = display_name;
     broadcast_type_ = broadcast_type;
     server_name_ = server_name;
-    msg_port_ = msg_port;
   }
   if (running_.exchange(true)) {
     return;
@@ -92,18 +93,25 @@ void MulSender::Start(const std::string& group, unsigned short port, const std::
     FailStart("mul loopback", option_ec);
   }
 
-  work_ = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
+  work_ = std::make_unique<
+      boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
       ioc_.get_executor());
   worker_ = std::thread([this] { ioc_.run(); });
   announce_thread_ = std::thread([this] { AnnounceLoop(); });
   LOG_INFO("mul send {}:{}", group, port);
 }
 
+void MulSender::SetLanPort(unsigned short lan_port) {
+  std::lock_guard<std::mutex> lock(identity_mu_);
+  lan_port_ = lan_port;
+}
+
 void MulSender::AnnounceLoop() {
   while (!closing_ && running_.load()) {
     Announce();
     for (int i = 0; i < 300 && !closing_ && running_.load(); ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(announce_interval_ms_ / 300));
+      std::this_thread::sleep_for(
+          std::chrono::milliseconds(announce_interval_ms_ / 300));
     }
   }
 }
@@ -112,7 +120,7 @@ void MulSender::Announce() {
   std::string payload;
   {
     std::lock_guard<std::mutex> lock(identity_mu_);
-    if (client_id_.empty()) {
+    if (client_id_.empty() || lan_port_ == 0) {
       return;
     }
     nlohmann::json body;
@@ -120,12 +128,12 @@ void MulSender::Announce() {
     body["name"] = display_name_;
     body["type"] = broadcast_type_;
     body["server"] = server_name_;
-    body["port"] = msg_port_;
+    body["lan_port"] = lan_port_;
     payload = packet_header_ + body.dump();
   }
   try {
     Send(std::move(payload));
-  } catch (const std::exception& ex) {
+  } catch (const std::exception &ex) {
     LOG_ERROR("mul announce failed: {}", ex.what());
   }
 }
@@ -150,11 +158,12 @@ void MulSender::Send(std::string payload) {
 
 void MulSender::StartWrite() {
   writing_ = true;
-  socket_.async_send_to(boost::asio::buffer(queue_.front()), target_,
-                        [this](const boost::system::error_code& ec, std::size_t) { OnSend(ec); });
+  socket_.async_send_to(
+      boost::asio::buffer(queue_.front()), target_,
+      [this](const boost::system::error_code &ec, std::size_t) { OnSend(ec); });
 }
 
-void MulSender::OnSend(const boost::system::error_code& ec) {
+void MulSender::OnSend(const boost::system::error_code &ec) {
   if (closing_) {
     return;
   }
@@ -169,7 +178,8 @@ void MulSender::OnSend(const boost::system::error_code& ec) {
   writing_ = false;
 }
 
-void MulSender::FailStart(const char* what, const boost::system::error_code& ec) {
+void MulSender::FailStart(const char *what,
+                          const boost::system::error_code &ec) {
   const auto message = std::string(what) + ": " + ec.message();
   LOG_ERROR("{}", message);
   throw std::runtime_error(message);

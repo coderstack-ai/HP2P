@@ -1,13 +1,13 @@
 add_library(client-core STATIC
   client-core-export.cc
   msg.cc
-  quic/quic_engine.cc
+  quic/quic.cc
   wss/wss_client.cc
   udp/udp_client.cc
+  udp/udp_server.cc
   mul/mul.cc
   mul/mul_sender.cc
-  mul/mul_receiver.cc
-  ipv6/ipv6_server.cc)
+  mul/mul_receiver.cc)
 
 if(WIN32)
   target_compile_definitions(client-core PRIVATE
@@ -22,7 +22,6 @@ target_include_directories(client-core
     "${CMAKE_CURRENT_SOURCE_DIR}/wss"
     "${CMAKE_CURRENT_SOURCE_DIR}/udp"
     "${CMAKE_CURRENT_SOURCE_DIR}/mul"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ipv6"
     "${CMAKE_CURRENT_SOURCE_DIR}/quic")
 
 find_package(OpenSSL REQUIRED)

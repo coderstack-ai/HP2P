@@ -160,18 +160,18 @@ void MulReceiver::HandlePayload(const std::string& payload, const std::string& i
       server_name != server_name_) {
     return;
   }
-  unsigned short msg_port = 0;
-  if (body.contains("port") && body["port"].is_number()) {
-    const auto port = body["port"].get<int>();
+  unsigned short lan_port = 0;
+  if (body.contains("lan_port") && body["lan_port"].is_number()) {
+    const auto port = body["lan_port"].get<int>();
     if (port > 0 && port <= 65535) {
-      msg_port = static_cast<unsigned short>(port);
+      lan_port = static_cast<unsigned short>(port);
     }
   }
   MulClient& user = users_[client_id];
   user.client_id = client_id;
   user.display_name = display_name;
-  user.ipv4 = ipv4;
-  user.msg_port = msg_port;
+  user.lan_ipv4 = ipv4;
+  user.lan_port = lan_port;
   user.seen_at_ms = NowMs();
 }
 

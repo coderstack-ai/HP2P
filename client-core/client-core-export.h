@@ -20,13 +20,13 @@ typedef void (*ClientCoreMediaFn)(const char* account_id, const char* kind, cons
 typedef void (*ClientCoreStreamFn)(const char* account_id, int kind, const uint8_t* data,
                                    uint32_t size, void* user);
 
-/* 连接 connect_host 的 443 端口。server_name 用于 TLS 和 WebSocket Host，为空时与 connect_host 相同。成功返回 0。 */
+/* 连接 connect_host 的 443 端口。server_name 用于 TLS 和 WebSocket Host。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreCreate(const char* connect_host, const char* server_name,
-                                     const char* client_id, const char* display_name,
+                                     const char* client_id, const char* client_name,
                                      const char* broadcast_type, ClientCoreBusinessFn fn,
                                      void* user);
 
-/* 向指定账户发送一条业务消息。payload 原样交给对端，由对端业务层解码。成功返回 0。via 返回发送通道：LAN、IPV6 或 UDP。 */
+/* 通过 QUIC 向指定账户发送一条业务消息，文本消息走这条接口。payload 原样交给对端，由对端业务层解码。成功返回 0。via 返回发送通道：LAN、IPV4、IPV6 或 UDP。 */
 CLIENT_CORE_API int ClientCoreSend(const char* account_id, const uint8_t* data, uint32_t size,
                                    char* via, int via_capacity);
 

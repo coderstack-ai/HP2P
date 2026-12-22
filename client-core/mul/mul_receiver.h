@@ -18,8 +18,8 @@
 struct MulClient {
   std::string client_id;
   std::string display_name;
-  std::string ipv4;
-  unsigned short msg_port = 0;
+  std::string lan_ipv4;
+  unsigned short lan_port = 0;
   std::int64_t seen_at_ms = 0;
 };
 

@@ -47,7 +47,7 @@ typedef struct ChatUsername {
   char client_id[16];
 } ChatUsername;
 
-/* 0 正在发送，1 已经发送，2 发送失败。via 为发送通道：LAN、IPV6 或 UDP。 */
+/* 0 正在发送，1 已经发送，2 发送失败。via 为发送通道：LAN、IPV4、IPV6 或 UDP。 */
 typedef struct ChatMessage {
   char obj[32];
   char sender_id[16];
@@ -120,7 +120,7 @@ CHAT_CORE_API int ChatCoreGetSessions(ChatConversation *items, int capacity,
 CHAT_CORE_API int ChatCoreEnsureSession(const char *obj, char *session_id,
                                         int capacity);
 
-/* 向好友发送一条消息，并写入当前账号的本地数据库。成功返回 0。 */
+/* 通过 QUIC 向好友发送一条文本消息，并写入当前账号的本地数据库。成功返回 0。 */
 CHAT_CORE_API int ChatCoreSendMessage(const char *session_id, const char *body);
 
 /* 向好友发送图片、视频或文件。file_path 为本地文件路径。成功返回 0。 */
