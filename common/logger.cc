@@ -32,13 +32,10 @@ void LoggerClose() {
 
 void LoggerInit(std::string log_path) {
   spdlog::init_thread_pool(8192, 1);
-  auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-      log_path, 1024 * 1024 * 2, 5);
+  auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(log_path, 1024 * 1024 * 5, 5);
   auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
   std::vector<spdlog::sink_ptr> sinks{file_sink, console_sink};
-  global_log = std::make_shared<spdlog::async_logger>(
-      "file_logger", sinks.begin(), sinks.end(), spdlog::thread_pool(),
-      spdlog::async_overflow_policy::block);
+  global_log = std::make_shared<spdlog::async_logger>("file_logger", sinks.begin(), sinks.end(), spdlog::thread_pool(), spdlog::async_overflow_policy::block);
   global_log->set_level(spdlog::level::debug);
   global_log->flush_on(spdlog::level::debug);
   global_log->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%P:%t%$] [%^%l%$] %v");

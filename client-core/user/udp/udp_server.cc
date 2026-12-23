@@ -1,7 +1,6 @@
 #include "udp_server.h"
 
 #include "mul.h"
-#include "udp_client.h"
 #include "logger.h"
 
 #include <boost/asio/ip/address.hpp>
@@ -197,7 +196,6 @@ void UdpServer::RecvLoop() {
     const auto address = boost::asio::ip::address_v6(raw, remote.sin6_scope_id);
     const std::string ip = AddressString(address);
     const unsigned short port = ntohs(remote.sin6_port);
-    UdpClient::GetInstance().OnDatagram(
-        ip, port, std::string(buffer.data(), static_cast<std::size_t>(n)));
+    Dispatch(ip, port, std::string(buffer.data(), static_cast<std::size_t>(n)));
   }
 }

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+// 局域网里发现到的一个用户。
 struct MulUser {
   std::string client_id;
   std::string display_name;
@@ -14,25 +15,34 @@ struct MulUser {
 // 启动局域网 IPv4 组播的发送和接收。
 class Mul {
 public:
-  static Mul& GetInstance();
+  // 返回全局唯一的组播入口。
+  static Mul &GetInstance();
 
-  Mul(const Mul&) = delete;
-  Mul& operator=(const Mul&) = delete;
+  // 禁止拷贝。
+  Mul(const Mul &) = delete;
+  // 禁止赋值。
+  Mul &operator=(const Mul &) = delete;
 
-  // 已经启动时直接返回。
-  void Start(const std::string& client_id, const std::string& display_name,
-             const std::string& broadcast_type, const std::string& server_name);
+  // 启动组播接收和发送。已经启动时直接返回。
+  void SetClient(const std::string &client_id, const std::string &client_name);
+  void SetBroadcastType(const std::string &broadcast_type);
+  void SetServerName(const std::string &server_name);
+
+  // 设置本机局域网端口，并立刻向外宣告。端口应在 UDP 监听启动后再写入。
   void SetLanPort(unsigned short lan_port);
+  // 返回当前仍未超时的局域网用户。
   std::vector<MulUser> GetUsers();
 
 private:
-  Mul() = default;
+  // 构造单例。
+  Mul();
+  // 析构单例。
   ~Mul() = default;
 
   std::string group_ = "239.255.0.1";
   unsigned short port_ = 9112;
   std::string client_id_;
-  std::string display_name_;
+  std::string client_name_;
   std::string broadcast_type_;
   std::string server_name_;
 };

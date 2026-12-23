@@ -19,42 +19,66 @@ static void SetLastError(const std::string &error) {
   last_error = error;
 }
 
-static void CopyField(char *dest, std::size_t capacity,
-                      const std::string &src) {
-  const std::size_t copy =
-      src.size() < capacity - 1 ? src.size() : capacity - 1;
+static void CopyField(char *dest, std::size_t capacity, const std::string &src) {
+  const std::size_t copy = src.size() < capacity - 1 ? src.size() : capacity - 1;
   if (copy > 0) {
     std::memcpy(dest, src.data(), copy);
   }
   dest[copy] = '\0';
 }
 
-extern "C" int ClientCoreCreate(const char *connect_host,
-                                const char *server_name, const char *client_id,
-                                const char *client_name,
-                                const char *broadcast_type,
+extern "C" int ClientCoreInit() {
+  try {
+    Mul::GetInstance();
+    UdpClient::GetInstance();
+    WssClient::GetInstance();
+
+    // if (!fn) {
+    //   Msg::GetInstance().SetBusinessHandler(nullptr);
+    // } else {
+    //   Msg::GetInstance().SetBusinessHandler([fn, user](const std::string &payload) {
+    //     fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), user);
+    //   });
+    // }
+    // Msg::GetInstance().Start(client_id);
+    // SetLastError("");
+  } catch (const std::exception &ex) {
+    LOG_ERROR("{}", ex.what());
+    SetLastError(ex.what());
+    return 1;
+  }
+  return 0;
+}
+
+extern "C" int ClientCoreCreate(const char *connect_host, const char *server_name, const char *client_id, const char *client_name, const char *broadcast_type,
                                 ClientCoreBusinessFn fn, void *user) {
   try {
-    if (!connect_host || !server_name || !client_id || !client_name ||
-        !broadcast_type) {
-      throw std::runtime_error("missing host or client id");
+    LOG_INFO("client_id={}, client_name={}, broadcast_type={}, server_name={}", client_id, client_name, broadcast_type, server_name);
+
+    Mul::GetInstance().SetClient(client_id, client_name);
+    Mul::GetInstance().SetBroadcastType(broadcast_type);
+    Mul::GetInstance().SetServerName(server_name);
+    UdpClient::GetInstance().SetServerHost(connect_host);
+    WssClient::GetInstance().SetClient(client_id, client_name);
+    WssClient::GetInstance().SetHost(connect_host, server_name);
+
+    for (int i = 0; i < 6; i++) {
+      if (WssClient::GetInstance().IsLoggedIn()) {
+        return 0;
+      }
+      std::this_thread::sleep_for(std::chrono::seconds(1));
     }
-    if (!fn) {
-      Msg::GetInstance().SetBusinessHandler(nullptr);
-    } else {
-      Msg::GetInstance().SetBusinessHandler(
-          [fn, user](const std::string &payload) {
-            fn(reinterpret_cast<const std::uint8_t *>(payload.data()),
-               static_cast<std::uint32_t>(payload.size()), user);
-          });
-    }
-    Msg::GetInstance().Start(client_id);
-    Mul::GetInstance().Start(client_id, client_name, broadcast_type,
-                             server_name);
-    UdpClient::GetInstance().Start(connect_host);
-    WssClient::GetInstance().Start(connect_host, server_name, client_id,
-                                   client_name);
-    SetLastError("");
+    SetLastError(WssClient::GetInstance().GetLoginError());
+    return 1;
+    // if (!fn) {
+    //   Msg::GetInstance().SetBusinessHandler(nullptr);
+    // } else {
+    //   Msg::GetInstance().SetBusinessHandler([fn, user](const std::string &payload) {
+    //     fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), user);
+    //   });
+    // }
+    // Msg::GetInstance().Start(client_id);
+    // SetLastError("");
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());
     SetLastError(ex.what());
@@ -72,21 +96,17 @@ extern "C" int ClientCoreLastError(char *buffer, int capacity) {
   return 0;
 }
 
-extern "C" int ClientCoreGetLanUsers(ClientLanUser *items, int capacity,
-                                     int *total) {
+extern "C" int ClientCoreGetLanUsers(ClientLanUser *items, int capacity, int *total) {
   try {
-    if (total == nullptr || capacity < 0 ||
-        (capacity > 0 && items == nullptr)) {
+    if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
       throw std::runtime_error("invalid lan user buffer");
     }
     const auto users = Mul::GetInstance().GetUsers();
     int count = 0;
     for (const auto &user : users) {
       if (items != nullptr && count < capacity) {
-        CopyField(items[count].client_id, sizeof(items[count].client_id),
-                  user.client_id);
-        CopyField(items[count].display_name, sizeof(items[count].display_name),
-                  user.display_name);
+        CopyField(items[count].client_id, sizeof(items[count].client_id), user.client_id);
+        CopyField(items[count].display_name, sizeof(items[count].display_name), user.display_name);
       }
       ++count;
     }
@@ -98,8 +118,7 @@ extern "C" int ClientCoreGetLanUsers(ClientLanUser *items, int capacity,
   return 0;
 }
 
-extern "C" int ClientCoreSend(const char *account_id, const std::uint8_t *data,
-                              std::uint32_t size, char *via, int via_capacity) {
+extern "C" int ClientCoreSend(const char *account_id, const std::uint8_t *data, std::uint32_t size, char *via, int via_capacity) {
   try {
     if (!account_id) {
       throw std::runtime_error("missing account id");
@@ -107,15 +126,10 @@ extern "C" int ClientCoreSend(const char *account_id, const std::uint8_t *data,
     if (!data && size > 0) {
       throw std::runtime_error("missing payload");
     }
-    const std::string payload(
-        size == 0 ? std::string()
-                  : std::string(reinterpret_cast<const char *>(data), size));
+    const std::string payload(size == 0 ? std::string() : std::string(reinterpret_cast<const char *>(data), size));
     const std::string sent_via = Msg::GetInstance().Send(account_id, payload);
     if (via != nullptr && via_capacity > 0) {
-      const std::size_t copy =
-          sent_via.size() < static_cast<std::size_t>(via_capacity - 1)
-              ? sent_via.size()
-              : static_cast<std::size_t>(via_capacity - 1);
+      const std::size_t copy = sent_via.size() < static_cast<std::size_t>(via_capacity - 1) ? sent_via.size() : static_cast<std::size_t>(via_capacity - 1);
       if (copy > 0) {
         std::memcpy(via, sent_via.data(), copy);
       }
@@ -135,13 +149,9 @@ extern "C" int ClientCoreSetMediaHandler(ClientCoreMediaFn fn, void *user) {
     if (!fn) {
       Msg::GetInstance().SetMediaHandler(nullptr);
     } else {
-      Msg::GetInstance().SetMediaHandler(
-          [fn, user](const std::string &account_id, const std::string &kind,
-                     const std::string &name, const std::string &bytes) {
-            fn(account_id.c_str(), kind.c_str(), name.c_str(),
-               reinterpret_cast<const std::uint8_t *>(bytes.data()),
-               static_cast<std::uint32_t>(bytes.size()), user);
-          });
+      Msg::GetInstance().SetMediaHandler([fn, user](const std::string &account_id, const std::string &kind, const std::string &name, const std::string &bytes) {
+        fn(account_id.c_str(), kind.c_str(), name.c_str(), reinterpret_cast<const std::uint8_t *>(bytes.data()), static_cast<std::uint32_t>(bytes.size()), user);
+      });
     }
     SetLastError("");
   } catch (const std::exception &ex) {
@@ -152,10 +162,7 @@ extern "C" int ClientCoreSetMediaHandler(ClientCoreMediaFn fn, void *user) {
   return 0;
 }
 
-extern "C" int ClientCoreSendMedia(const char *account_id, const char *kind,
-                                   const char *name, const std::uint8_t *data,
-                                   std::uint32_t size, char *via,
-                                   int via_capacity) {
+extern "C" int ClientCoreSendMedia(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size, char *via, int via_capacity) {
   try {
     if (!account_id || !kind || !name) {
       throw std::runtime_error("missing media target");
@@ -163,16 +170,10 @@ extern "C" int ClientCoreSendMedia(const char *account_id, const char *kind,
     if (!data && size > 0) {
       throw std::runtime_error("missing payload");
     }
-    const std::string bytes(
-        size == 0 ? std::string()
-                  : std::string(reinterpret_cast<const char *>(data), size));
-    const std::string sent_via =
-        Msg::GetInstance().SendMedia(account_id, kind, name, bytes);
+    const std::string bytes(size == 0 ? std::string() : std::string(reinterpret_cast<const char *>(data), size));
+    const std::string sent_via = Msg::GetInstance().SendMedia(account_id, kind, name, bytes);
     if (via != nullptr && via_capacity > 0) {
-      const std::size_t copy =
-          sent_via.size() < static_cast<std::size_t>(via_capacity - 1)
-              ? sent_via.size()
-              : static_cast<std::size_t>(via_capacity - 1);
+      const std::size_t copy = sent_via.size() < static_cast<std::size_t>(via_capacity - 1) ? sent_via.size() : static_cast<std::size_t>(via_capacity - 1);
       if (copy > 0) {
         std::memcpy(via, sent_via.data(), copy);
       }
@@ -193,10 +194,7 @@ extern "C" int ClientCoreSetStreamHandler(ClientCoreStreamFn fn, void *user) {
       Msg::GetInstance().SetStreamHandler(nullptr);
     } else {
       Msg::GetInstance().SetStreamHandler(
-          [fn, user](const std::string &account_id, int kind,
-                     const std::uint8_t *data, std::uint32_t size) {
-            fn(account_id.c_str(), kind, data, size, user);
-          });
+          [fn, user](const std::string &account_id, int kind, const std::uint8_t *data, std::uint32_t size) { fn(account_id.c_str(), kind, data, size, user); });
     }
     SetLastError("");
   } catch (const std::exception &ex) {
@@ -207,9 +205,7 @@ extern "C" int ClientCoreSetStreamHandler(ClientCoreStreamFn fn, void *user) {
   return 0;
 }
 
-extern "C" int ClientCoreSendStream(const char *account_id, int kind,
-                                    const std::uint8_t *data,
-                                    std::uint32_t size) {
+extern "C" int ClientCoreSendStream(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size) {
   try {
     if (!account_id) {
       throw std::runtime_error("missing account id");

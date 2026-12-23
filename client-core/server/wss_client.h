@@ -1,0 +1,156 @@
+#ifndef HYBRID_CLIENT_CORE_WSS_CLIENT_H_
+#define HYBRID_CLIENT_CORE_WSS_CLIENT_H_
+
+#include "ws/ws.pb.h"
+
+#include <boost/asio/executor_work_guard.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address_v6.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl/context.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/ssl.hpp>
+#include <boost/beast/websocket.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+struct PeerInfo {
+  std::string client_id;
+  bool online = false;
+  std::string ipv4;
+  unsigned short ipv4_port = 0;
+  std::string ipv6;
+  unsigned short ipv6_port = 0;
+};
+
+namespace beast = boost::beast;
+namespace websocket = beast::websocket;
+namespace net = boost::asio;
+namespace ssl = net::ssl;
+using tcp = net::ip::tcp;
+
+// 连到服务器的 WebSocket 客户端。登陆、心跳和对端查询在本层处理。
+class WssClient {
+public:
+  static WssClient &GetInstance();
+
+  WssClient(const WssClient &) = delete;
+  WssClient &operator=(const WssClient &) = delete;
+
+  // 保存连接地址和证书名。每次设置都会断开并用新的 host 重连。
+  void SetHost(const std::string &connect_host, const std::string &server_name);
+  // 保存客户端 ID 和显示名。
+  void SetClient(const std::string &client_id, const std::string &client_name);
+
+  // UDP 心跳应答里的公网地址。
+  void SetPublicAddress(const std::string &ip, unsigned short port);
+  // 本机局域网监听端口，心跳里作为 IPv6 端口上报。
+  void SetLanPort(unsigned short port);
+
+  // 返回登陆状态
+  bool IsLoggedIn() const;
+  // 返回最近一次登陆或连接失败原因。
+  std::string GetLoginError() const;
+
+private:
+  // 构造时创建工作线程，线程内等待 connect_host 和 server_name。
+  WssClient();
+  ~WssClient();
+
+  // 工作线程入口。先等待 connect_host 和 server_name，再进入 IO 循环。
+  void Run();
+  void ResetStream();
+  void StopWorker();
+  void Fail(const std::string &reason);
+  void ArmReconnect();
+  void OnReconnect(beast::error_code ec);
+  void BeginConnect();
+  // host 更新后，丢掉当前连接并按新地址重连。
+  void Restart();
+  void SendHeartbeat();
+  std::int64_t NowMs() const;
+  template <typename Message> std::string EncodeMessage(hybrid::p2p::MessageType type, const Message &message) const;
+  bool IsGlobalIpv6(const boost::asio::ip::address_v6 &address) const;
+  boost::asio::ip::address_v6 FindGlobalIpv6() const;
+  void LoadVerifyCerts();
+
+  void DoResolve();
+  void OnResolve(beast::error_code ec, tcp::resolver::results_type results);
+  void OnConnect(beast::error_code ec, tcp::resolver::results_type::endpoint_type endpoint);
+  void OnSslHandshake(beast::error_code ec);
+  void OnHandshake(beast::error_code ec);
+  void DoRead();
+  void OnRead(beast::error_code ec, std::size_t bytes_transferred);
+  void HandleMessage(const char *data, std::size_t size);
+  void Enqueue(std::string message);
+  void StartWrite();
+  void OnWrite(beast::error_code ec, std::size_t bytes_transferred);
+  void ArmHeartbeat();
+  void OnHeartbeat(beast::error_code ec);
+
+  net::io_context ioc_;
+  std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
+  ssl::context ssl_ctx_;
+  tcp::resolver resolver_;
+  std::unique_ptr<websocket::stream<beast::ssl_stream<beast::tcp_stream>>> ws_;
+  net::steady_timer timer_;
+  beast::flat_buffer buffer_;
+  std::deque<std::string> queue_;
+  std::thread worker_;
+  std::mutex settings_mu_;
+  std::condition_variable ready_cv_;
+
+  std::string connect_host_;
+  std::string server_name_;
+  std::string remote_;
+  std::string client_id_;
+  std::string display_name_;
+  std::string public_ip_;
+  std::string ipv6_address_;
+  unsigned short port_ = 443;
+  unsigned short public_port_ = 0;
+  unsigned short lan_port_ = 0;
+  std::mutex public_mu_;
+  std::mutex ipv6_mu_;
+  mutable std::mutex login_error_mu_;
+  std::string login_error_;
+
+  std::atomic<bool> running_{false};
+  std::atomic<bool> closing_{false};
+  std::atomic<bool> logged_in_{false};
+  std::atomic<bool> stopping_{false};
+  std::atomic<bool> loop_started_{false};
+  std::atomic<bool> host_applied_{false};
+  bool writing_ = false;
+
+  std::size_t max_message_bytes_ = 64 * 1024 * 1024;
+  std::size_t max_id_bytes_ = 128;
+  std::chrono::seconds heartbeat_interval_{30};
+  std::chrono::seconds reconnect_interval_{5};
+};
+
+template <typename Message> std::string WssClient::EncodeMessage(hybrid::p2p::MessageType type, const Message &message) const {
+  hybrid::p2p::Envelope envelope;
+  envelope.set_type(type);
+  envelope.set_time_ms(NowMs());
+  if (!message.SerializeToString(envelope.mutable_payload())) {
+    return {};
+  }
+  std::string bytes;
+  if (!envelope.SerializeToString(&bytes)) {
+    return {};
+  }
+  return bytes;
+}
+
+#endif

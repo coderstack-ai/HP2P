@@ -368,6 +368,14 @@ int ChatCore::Init() {
   if (!logger_is_init.load()) {
     LoggerInit(log_path);
   }
+  if (ClientCoreInit() != 0) {
+    char buffer[512];
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
+        buffer[0] != '\0') {
+      return Fail(buffer);
+    }
+    return Fail("初始化客户端失败");
+  }
   ClearError();
   return 0;
 }

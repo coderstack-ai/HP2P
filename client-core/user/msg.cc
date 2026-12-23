@@ -60,6 +60,7 @@ void Msg::Start(const std::string &client_id) {
   client_id_ = client_id;
 
   UdpServer::GetInstance().Start();
+  WssClient::GetInstance().SetLanPort(UdpServer::GetInstance().Port());
   UdpServer::GetInstance().SetHandler(
       [this](const std::string &ip, unsigned short port,
              const std::string &bytes) { OnUdpPacket(ip, port, bytes); });
@@ -73,8 +74,6 @@ void Msg::Start(const std::string &client_id) {
   lan_port_ = QuicEngine::GetInstance().Port();
   Mul::GetInstance().SetLanPort(lan_port_);
 
-  WssClient::GetInstance().SetPeerInfoHandler(
-      [this](const PeerInfo &info) { OnPeerInfo(info); });
   running_ = true;
   LOG_INFO("msg lan listen {}", lan_port_);
 }
@@ -150,21 +149,6 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via) {
     return true;
   }
 
-  const PeerInfo info = WssClient::GetInstance().QueryPeer(account_id);
-  if (info.online && !info.ipv6.empty() && info.ipv6_port != 0 &&
-      ConnectQuic(account_id, info.ipv6, info.ipv6_port, true, "IPV6", false)) {
-    if (via != nullptr) {
-      *via = "IPV6";
-    }
-    return true;
-  }
-  if (info.online && PunchAndWait(info) &&
-      ConnectQuic(account_id, info.ipv4, info.ipv4_port, false, "UDP", true)) {
-    if (via != nullptr) {
-      *via = "UDP";
-    }
-    return true;
-  }
   return false;
 }
 
@@ -184,10 +168,6 @@ std::string Msg::Send(const std::string &account_id, std::string payload) {
   }
   if (conn && conn->SendAppMessage(payload)) {
     return via.empty() ? "LAN" : via;
-  }
-  const PeerInfo info = WssClient::GetInstance().QueryPeer(account_id);
-  if (!info.online) {
-    throw std::runtime_error("对象不在线无法发送");
   }
   throw std::runtime_error("无法建立连接");
 }
@@ -240,13 +220,6 @@ bool Msg::FindLan(const std::string &account_id, std::string *ipv4,
   return false;
 }
 
-void Msg::OnPeerInfo(const PeerInfo &info) {
-  if (!info.online || info.client_id.empty() || info.client_id == client_id_) {
-    return;
-  }
-  Punch(info);
-}
-
 void Msg::Punch(const PeerInfo &info) {
   if (info.ipv4.empty() || info.ipv4_port == 0) {
     return;
@@ -255,7 +228,7 @@ void Msg::Punch(const PeerInfo &info) {
   punch.set_client_id(client_id_);
   const auto bytes = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH, punch);
   if (!bytes.empty()) {
-    UdpClient::GetInstance().SendTo(info.ipv4, info.ipv4_port, bytes);
+    UdpServer::GetInstance().SendTo(info.ipv4, info.ipv4_port, bytes);
   }
 }
 
@@ -351,7 +324,7 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
     const auto reply =
         EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK, ack);
     if (!reply.empty()) {
-      UdpClient::GetInstance().SendTo(ip, port, reply);
+      UdpServer::GetInstance().SendTo(ip, port, reply);
     }
     return;
   }

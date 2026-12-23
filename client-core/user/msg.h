@@ -54,7 +54,6 @@ private:
                    bool punch);
   bool FindLan(const std::string &account_id, std::string *ipv4,
                unsigned short *port);
-  void OnPeerInfo(const PeerInfo &info);
   void Punch(const PeerInfo &info);
   bool PunchAndWait(const PeerInfo &info);
   void OnQuicAccepted(std::shared_ptr<QuicConn> conn);

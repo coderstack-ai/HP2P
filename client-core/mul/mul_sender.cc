@@ -3,27 +3,102 @@
 #include "json.hpp"
 #include "logger.h"
 
+#include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ip/multicast.hpp>
 
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#include <iphlpapi.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
+
+std::vector<boost::asio::ip::address_v4> MulSender::ListLanIpv4() const {
+  std::vector<boost::asio::ip::address_v4> addresses;
+
+#if defined(_WIN32)
+  ULONG size = 15 * 1024;
+  std::vector<unsigned char> buffer(size);
+  auto *adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG result = GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size);
+  if (result == ERROR_BUFFER_OVERFLOW) {
+    buffer.resize(size);
+    adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+    result = GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size);
+  }
+  if (result != ERROR_SUCCESS) {
+    return addresses;
+  }
+  for (auto *adapter = adapters; adapter != nullptr; adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
+      continue;
+    }
+    for (auto *unicast = adapter->FirstUnicastAddress; unicast != nullptr; unicast = unicast->Next) {
+      if (unicast->Address.lpSockaddr == nullptr || unicast->Address.lpSockaddr->sa_family != AF_INET) {
+        continue;
+      }
+      const auto *raw = reinterpret_cast<sockaddr_in *>(unicast->Address.lpSockaddr);
+      boost::asio::ip::address_v4::bytes_type bytes{};
+      std::memcpy(bytes.data(), &raw->sin_addr, bytes.size());
+      const auto ipv4 = boost::asio::ip::address_v4(bytes);
+      if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
+        continue;
+      }
+      addresses.push_back(ipv4);
+    }
+  }
+#else
+  ifaddrs *interfaces = nullptr;
+  if (getifaddrs(&interfaces) != 0) {
+    return addresses;
+  }
+  for (auto *item = interfaces; item != nullptr; item = item->ifa_next) {
+    if (item->ifa_addr == nullptr || item->ifa_addr->sa_family != AF_INET) {
+      continue;
+    }
+    if ((item->ifa_flags & IFF_UP) == 0 || (item->ifa_flags & IFF_LOOPBACK) != 0) {
+      continue;
+    }
+    const auto *raw = reinterpret_cast<sockaddr_in *>(item->ifa_addr);
+    boost::asio::ip::address_v4::bytes_type bytes{};
+    std::memcpy(bytes.data(), &raw->sin_addr, bytes.size());
+    const auto ipv4 = boost::asio::ip::address_v4(bytes);
+    if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
+      continue;
+    }
+    addresses.push_back(ipv4);
+  }
+  freeifaddrs(interfaces);
+#endif
+
+  return addresses;
+}
 
 MulSender &MulSender::GetInstance() {
   static MulSender instance;
   return instance;
 }
 
-MulSender::MulSender() : socket_(ioc_) {}
+MulSender::MulSender() : socket_(ioc_) {
+  worker_ = std::thread([this] { Run(); });
+}
 
 MulSender::~MulSender() { StopWorker(); }
 
 void MulSender::StopWorker() {
-  closing_ = true;
-  if (announce_thread_.joinable()) {
-    announce_thread_.join();
-  }
+  closing_.store(true);
+  ready_cv_.notify_all();
   work_.reset();
   ioc_.stop();
   boost::system::error_code ec;
@@ -33,85 +108,117 @@ void MulSender::StopWorker() {
   if (worker_.joinable()) {
     worker_.join();
   }
+  if (announce_thread_.joinable()) {
+    announce_thread_.join();
+  }
   running_.store(false);
 }
 
-void MulSender::Start(const std::string &group, unsigned short port,
-                      const std::string &client_id,
-                      const std::string &display_name,
-                      const std::string &broadcast_type,
-                      const std::string &server_name) {
-  if (client_id.empty()) {
-    throw std::runtime_error("client id is empty");
+void MulSender::SetGroup(const std::string &group, unsigned short port) {
+  if (port == 0) {
+    throw std::runtime_error("invalid multicast port");
+  }
+  boost::system::error_code address_ec;
+  const auto address = boost::asio::ip::make_address_v4(group, address_ec);
+  if (address_ec || !address.is_multicast()) {
+    throw std::runtime_error("invalid multicast address");
   }
   {
     std::lock_guard<std::mutex> lock(identity_mu_);
-    client_id_ = client_id;
-    display_name_ = display_name;
-    broadcast_type_ = broadcast_type;
-    server_name_ = server_name;
+    group_ = group;
+    port_ = port;
   }
-  if (running_.exchange(true)) {
-    return;
-  }
-  if (port == 0) {
-    running_.store(false);
-    throw std::runtime_error("invalid multicast port");
+  ready_cv_.notify_all();
+}
+
+void MulSender::SetClient(const std::string &client_id, const std::string &client_name) {
+  std::lock_guard<std::mutex> lock(identity_mu_);
+  client_id_ = client_id;
+  display_name_ = client_name;
+}
+
+void MulSender::SetBroadcastType(const std::string &broadcast_type) {
+  std::lock_guard<std::mutex> lock(identity_mu_);
+  broadcast_type_ = broadcast_type;
+}
+
+void MulSender::SetServerName(const std::string &server_name) {
+  std::lock_guard<std::mutex> lock(identity_mu_);
+  server_name_ = server_name;
+}
+
+void MulSender::Run() {
+  std::string group;
+  unsigned short port = 0;
+  {
+    std::unique_lock<std::mutex> lock(identity_mu_);
+    ready_cv_.wait(lock, [this] { return closing_.load() || (!group_.empty() && port_ != 0); });
+    if (closing_.load()) {
+      return;
+    }
+    group = group_;
+    port = port_;
   }
 
   boost::system::error_code address_ec;
   const auto address = boost::asio::ip::make_address_v4(group, address_ec);
   if (address_ec || !address.is_multicast()) {
-    running_.store(false);
-    throw std::runtime_error("invalid multicast address");
+    LOG_ERROR("invalid multicast address");
+    return;
   }
 
-  closing_ = false;
   writing_ = false;
+  send_iface_ = 0;
   queue_.clear();
+  interfaces_ = ListLanIpv4();
   target_ = boost::asio::ip::udp::endpoint(address, port);
   ioc_.restart();
 
   boost::system::error_code ec;
   socket_.open(boost::asio::ip::udp::v4(), ec);
   if (ec) {
-    running_.store(false);
-    FailStart("mul open", ec);
+    LOG_ERROR("mul open: {}", ec.message());
+    return;
   }
   socket_.set_option(boost::asio::ip::multicast::hops(lan_hops_), ec);
   if (ec) {
-    const auto option_ec = ec;
+    LOG_ERROR("mul hops: {}", ec.message());
     socket_.close(ec);
-    running_.store(false);
-    FailStart("mul hops", option_ec);
+    return;
   }
   socket_.set_option(boost::asio::ip::multicast::enable_loopback(true), ec);
   if (ec) {
-    const auto option_ec = ec;
+    LOG_ERROR("mul loopback: {}", ec.message());
     socket_.close(ec);
-    running_.store(false);
-    FailStart("mul loopback", option_ec);
+    return;
   }
 
-  work_ = std::make_unique<
-      boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
-      ioc_.get_executor());
-  worker_ = std::thread([this] { ioc_.run(); });
+  if (closing_.load()) {
+    socket_.close(ec);
+    return;
+  }
+  work_ = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(ioc_.get_executor());
+  running_.store(true);
   announce_thread_ = std::thread([this] { AnnounceLoop(); });
   LOG_INFO("mul send {}:{}", group, port);
+  ioc_.run();
 }
 
 void MulSender::SetLanPort(unsigned short lan_port) {
-  std::lock_guard<std::mutex> lock(identity_mu_);
-  lan_port_ = lan_port;
+  {
+    std::lock_guard<std::mutex> lock(identity_mu_);
+    lan_port_ = lan_port;
+  }
+  if (running_.load() && lan_port != 0) {
+    Announce();
+  }
 }
 
 void MulSender::AnnounceLoop() {
-  while (!closing_ && running_.load()) {
+  while (!closing_.load() && running_.load()) {
     Announce();
-    for (int i = 0; i < 300 && !closing_ && running_.load(); ++i) {
-      std::this_thread::sleep_for(
-          std::chrono::milliseconds(announce_interval_ms_ / 300));
+    for (int i = 0; i < 300 && !closing_.load() && running_.load(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(announce_interval_ms_ / 300));
     }
   }
 }
@@ -146,7 +253,7 @@ void MulSender::Send(std::string payload) {
     throw std::runtime_error("multicast message too large");
   }
   boost::asio::post(ioc_, [this, payload = std::move(payload)] {
-    if (closing_) {
+    if (closing_.load()) {
       return;
     }
     queue_.push_back(std::move(payload));
@@ -158,29 +265,33 @@ void MulSender::Send(std::string payload) {
 
 void MulSender::StartWrite() {
   writing_ = true;
-  socket_.async_send_to(
-      boost::asio::buffer(queue_.front()), target_,
-      [this](const boost::system::error_code &ec, std::size_t) { OnSend(ec); });
+  boost::system::error_code ec;
+  if (!interfaces_.empty()) {
+    socket_.set_option(boost::asio::ip::multicast::outbound_interface(interfaces_[send_iface_]), ec);
+    if (ec) {
+      LOG_INFO("mul outbound: {}", ec.message());
+    }
+  }
+  socket_.async_send_to(boost::asio::buffer(queue_.front()), target_, [this](const boost::system::error_code &send_ec, std::size_t) { OnSend(send_ec); });
 }
 
 void MulSender::OnSend(const boost::system::error_code &ec) {
-  if (closing_) {
+  if (closing_.load()) {
     return;
   }
   if (ec) {
     LOG_INFO("mul send: {}", ec.message());
   }
+  if (!interfaces_.empty() && send_iface_ + 1 < interfaces_.size()) {
+    ++send_iface_;
+    StartWrite();
+    return;
+  }
+  send_iface_ = 0;
   queue_.pop_front();
   if (!queue_.empty()) {
     StartWrite();
     return;
   }
   writing_ = false;
-}
-
-void MulSender::FailStart(const char *what,
-                          const boost::system::error_code &ec) {
-  const auto message = std::string(what) + ": " + ec.message();
-  LOG_ERROR("{}", message);
-  throw std::runtime_error(message);
 }
