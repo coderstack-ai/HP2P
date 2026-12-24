@@ -12,7 +12,11 @@
 extern std::shared_ptr<spdlog::logger> global_log;
 extern std::atomic<bool> logger_is_init;
 
+#if defined(_WIN32)
 #define __FILENAME__ (strrchr(__FILE__, '\\') ? (strrchr(__FILE__, '\\') + 1) : __FILE__)
+#else
+#define __FILENAME__ (strrchr(__FILE__, '/') ? (strrchr(__FILE__, '/') + 1) : __FILE__)
+#endif
 
 #define LOG_INFO(fmt_str, ...)                                                                                                                                                     \
   do {                                                                                                                                                                             \
