@@ -30,6 +30,12 @@ public sealed partial class LoginWindow : Window
         ApplyFixedSize();
         CenterOnScreen();
         AppWindow.Changed += OnAppWindowChanged;
+        Closed += OnClosed;
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        App.QuitIfCurrent(this);
     }
 
     private void CenterOnScreen()
@@ -280,7 +286,7 @@ public sealed partial class LoginWindow : Window
 
     private void OnExit(object sender, RoutedEventArgs e)
     {
-        Close();
+        App.Quit();
     }
 
     private static bool ParseServer(string value, out string host, out string server)

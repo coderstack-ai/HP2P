@@ -8,6 +8,7 @@
 #include "json.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,11 +24,7 @@ namespace {
 void ModuleAnchor() {}
 #endif
 
-std::int64_t NowMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch())
-      .count();
-}
+std::int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 bool IsClientId(const char *id) {
   if (id == nullptr) {
@@ -106,44 +103,35 @@ std::vector<std::string> SplitMembers(const std::string &members) {
 std::string BytesFileName(const std::string &bytes) {
   const auto *data = reinterpret_cast<const unsigned char *>(bytes.data());
   const std::size_t size = bytes.size();
-  if (size >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E &&
-      data[3] == 0x47) {
+  if (size >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47) {
     return "file.png";
   }
   if (size >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) {
     return "file.jpg";
   }
-  if (size >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
-      data[3] == '8') {
+  if (size >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8') {
     return "file.gif";
   }
   if (size >= 2 && data[0] == 'B' && data[1] == 'M') {
     return "file.bmp";
   }
-  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' &&
-      data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' &&
-      data[11] == 'P') {
+  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P') {
     return "file.webp";
   }
-  if (size >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' &&
-      data[7] == 'p') {
+  if (size >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p') {
     return "file.mp4";
   }
-  if (size >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF &&
-      data[3] == 0xA3) {
+  if (size >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3) {
     return "file.webm";
   }
-  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' &&
-      data[3] == 'F' && data[8] == 'A' && data[9] == 'V' && data[10] == 'I' &&
-      data[11] == ' ') {
+  if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' && data[8] == 'A' && data[9] == 'V' && data[10] == 'I' && data[11] == ' ') {
     return "file.avi";
   }
   return "file.bin";
 }
 
 void CopyField(char *dest, std::size_t capacity, const std::string &src) {
-  const std::size_t copy =
-      src.size() < capacity - 1 ? src.size() : capacity - 1;
+  const std::size_t copy = src.size() < capacity - 1 ? src.size() : capacity - 1;
   if (copy > 0) {
     std::memcpy(dest, src.data(), copy);
   }
@@ -164,14 +152,9 @@ int ChatCore::Fail(const std::string &error) {
 
 void ChatCore::ClearError() { error_.clear(); }
 
-void ChatCore::BusinessCallback(const std::uint8_t *data, std::uint32_t size,
-                                void *) {
-  GetInstance().OnBusiness(data, size);
-}
+void ChatCore::BusinessCallback(const std::uint8_t *data, std::uint32_t size, void *) { GetInstance().OnBusiness(data, size); }
 
-void ChatCore::MediaCallback(const char *account_id, const char *kind,
-                             const char *name, const std::uint8_t *data,
-                             std::uint32_t size, void *) {
+void ChatCore::MediaCallback(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size, void *) {
   GetInstance().OnMedia(account_id, kind, name, data, size);
 }
 
@@ -179,9 +162,7 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
   if (size > 0 && data == nullptr) {
     return;
   }
-  const std::string payload(
-      size == 0 ? std::string()
-                : std::string(reinterpret_cast<const char *>(data), size));
+  const std::string payload(size == 0 ? std::string() : std::string(reinterpret_cast<const char *>(data), size));
   const auto split = payload.find('\n');
   if (split == std::string::npos || split < 6 || split > 12) {
     return;
@@ -195,8 +176,7 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     return;
   }
   std::lock_guard<std::mutex> lock(mu_);
-  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() ||
-      sender == client_id_) {
+  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() || sender == client_id_) {
     return;
   }
   std::string error;
@@ -216,20 +196,15 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     }
     ChatGroup group{};
     bool found = false;
-    if (!AccountDb::GetInstance().GetGroup(group_id, &group, &found, error) ||
-        !found || !HasMember(group.members, client_id_) ||
-        !HasMember(group.members, sender)) {
+    if (!AccountDb::GetInstance().GetGroup(group_id, &group, &found, error) || !found || !HasMember(group.members, client_id_) || !HasMember(group.members, sender)) {
       return;
     }
     obj = group_id;
   } else {
     std::string block_stranger;
-    if (AccountDb::GetInstance().GetSetting("block_stranger_message",
-                                            block_stranger, error) &&
-        block_stranger == "1") {
+    if (AccountDb::GetInstance().GetSetting("block_stranger_message", block_stranger, error) && block_stranger == "1") {
       bool is_friend = false;
-      if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) ||
-          !is_friend) {
+      if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) || !is_friend) {
         return;
       }
     }
@@ -245,14 +220,10 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     if (name_end == std::string::npos) {
       return;
     }
-    const std::string kind = content.substr(
-        sizeof(kFilePrefix) - 1, kind_end - (sizeof(kFilePrefix) - 1));
-    const std::string filename =
-        SafeFileName(content.substr(kind_end + 1, name_end - kind_end - 1));
+    const std::string kind = content.substr(sizeof(kFilePrefix) - 1, kind_end - (sizeof(kFilePrefix) - 1));
+    const std::string filename = SafeFileName(content.substr(kind_end + 1, name_end - kind_end - 1));
     const std::string bytes = content.substr(name_end + 1);
-    if ((kind != "image" && kind != "video" && kind != "audio" &&
-         kind != "file") ||
-        filename.empty() || bytes.empty()) {
+    if ((kind != "image" && kind != "video" && kind != "audio" && kind != "file") || filename.empty() || bytes.empty()) {
       return;
     }
     std::string path;
@@ -266,16 +237,13 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     media["path"] = path;
     stored = media.dump();
   }
-  if (!AccountDb::GetInstance().AddReceivedMessage(obj, sender, stored,
-                                                   error)) {
+  if (!AccountDb::GetInstance().AddReceivedMessage(obj, sender, stored, error)) {
     LOG_ERROR("save message failed: {}", error);
   }
 }
 
-void ChatCore::OnMedia(const char *account_id, const char *kind, const char *name,
-                       const std::uint8_t *data, std::uint32_t size) {
-  if (account_id == nullptr || kind == nullptr || name == nullptr ||
-      (size > 0 && data == nullptr)) {
+void ChatCore::OnMedia(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size) {
+  if (account_id == nullptr || kind == nullptr || name == nullptr || (size > 0 && data == nullptr)) {
     return;
   }
   const std::string sender = account_id;
@@ -284,23 +252,18 @@ void ChatCore::OnMedia(const char *account_id, const char *kind, const char *nam
   if (!IsClientId(sender.c_str()) || filename.empty() || size == 0) {
     return;
   }
-  if (media_kind != "image" && media_kind != "video" && media_kind != "audio" &&
-      media_kind != "file") {
+  if (media_kind != "image" && media_kind != "video" && media_kind != "audio" && media_kind != "file") {
     return;
   }
   std::lock_guard<std::mutex> lock(mu_);
-  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() ||
-      sender == client_id_) {
+  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() || sender == client_id_) {
     return;
   }
   std::string block_stranger;
   std::string error;
-  if (AccountDb::GetInstance().GetSetting("block_stranger_message",
-                                          block_stranger, error) &&
-      block_stranger == "1") {
+  if (AccountDb::GetInstance().GetSetting("block_stranger_message", block_stranger, error) && block_stranger == "1") {
     bool is_friend = false;
-    if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) ||
-        !is_friend) {
+    if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) || !is_friend) {
       return;
     }
   }
@@ -314,8 +277,7 @@ void ChatCore::OnMedia(const char *account_id, const char *kind, const char *nam
   media["kind"] = media_kind;
   media["name"] = filename;
   media["path"] = path;
-  if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, media.dump(),
-                                                   error)) {
+  if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, media.dump(), error)) {
     LOG_ERROR("save message failed: {}", error);
   }
 }
@@ -323,16 +285,13 @@ void ChatCore::OnMedia(const char *account_id, const char *kind, const char *nam
 std::string ChatCore::ResolveDataDir() const {
 #ifdef _WIN32
   HMODULE module = nullptr;
-  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCWSTR>(&ModuleAnchor), &module) ||
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&ModuleAnchor), &module) ||
       module == nullptr) {
     return {};
   }
   std::wstring module_path(MAX_PATH, L'\0');
   for (;;) {
-    const DWORD length = GetModuleFileNameW(
-        module, module_path.data(), static_cast<DWORD>(module_path.size()));
+    const DWORD length = GetModuleFileNameW(module, module_path.data(), static_cast<DWORD>(module_path.size()));
     if (length == 0) {
       return {};
     }
@@ -363,15 +322,22 @@ int ChatCore::Init() {
   if (!BaseDb::GetInstance().Open(db_dir_, error)) {
     return Fail(error.empty() ? "打开数据库失败" : error);
   }
-  const auto log_path =
-      (std::filesystem::path(db_dir_) / "chat-core.log").string();
+  const std::time_t now_time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm local_tm{};
+#ifdef _WIN32
+  localtime_s(&local_tm, &now_time);
+#else
+  localtime_r(&now_time, &local_tm);
+#endif
+  char stamp[32] = {};
+  std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local_tm);
+  const auto log_path = (std::filesystem::path(db_dir_) / (std::string("chat-core-") + stamp + ".log")).string();
   if (!logger_is_init.load()) {
     LoggerInit(log_path);
   }
   if (ClientCoreInit() != 0) {
     char buffer[512];
-    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
-        buffer[0] != '\0') {
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
       return Fail(buffer);
     }
     return Fail("初始化客户端失败");
@@ -380,8 +346,17 @@ int ChatCore::Init() {
   return 0;
 }
 
-void ChatCore::Shutdown() {
+int ChatCore::Deinit() {
   std::lock_guard<std::mutex> lock(mu_);
+  int result = 0;
+  if (ClientCoreDeinit() != 0) {
+    char buffer[512];
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
+      result = Fail(buffer);
+    } else {
+      result = Fail("停止客户端失败");
+    }
+  }
   AccountDb::GetInstance().Close();
   BaseDb::GetInstance().Close();
   logged_in_ = false;
@@ -389,7 +364,13 @@ void ChatCore::Shutdown() {
   display_name_.clear();
   account_dir_.clear();
   db_dir_.clear();
+  if (result == 0) {
+    ClearError();
+  }
+  return result;
 }
+
+void ChatCore::Shutdown() { Deinit(); }
 
 int ChatCore::GetServers(ChatServer *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
@@ -423,8 +404,7 @@ int ChatCore::GetUsernames(ChatUsername *items, int capacity, int *total) {
   return 0;
 }
 
-int ChatCore::Login(const char *connect_host, const char *server_name,
-                    const char *client_id, const char *display_name) {
+int ChatCore::Login(const char *connect_host, const char *server_name, const char *client_id, const char *display_name) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!BaseDb::GetInstance().IsOpen()) {
     return Fail("数据库未打开");
@@ -432,17 +412,14 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
   if (logged_in_) {
     return Fail("已经登录");
   }
-  if (connect_host == nullptr || connect_host[0] == '\0' ||
-      server_name == nullptr || server_name[0] == '\0') {
+  if (connect_host == nullptr || connect_host[0] == '\0' || server_name == nullptr || server_name[0] == '\0') {
     return Fail("服务器地址为空");
   }
   if (!IsClientId(client_id)) {
     return Fail("客户端id必须是6到12位数字");
   }
   std::string error;
-  const char *name = display_name != nullptr && display_name[0] != '\0'
-                         ? display_name
-                         : client_id;
+  const char *name = display_name != nullptr && display_name[0] != '\0' ? display_name : client_id;
   if (std::strlen(name) > 127) {
     return Fail("显示名过长");
   }
@@ -467,20 +444,17 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
   if (!saved_name.empty()) {
     name = saved_name.c_str();
   }
-  if (ClientCoreCreate(connect_host, server_name, client_id, name, "app-chat",
-                       BusinessCallback, nullptr) != 0) {
+  if (ClientCoreCreate(connect_host, server_name, client_id, name, "app-chat", BusinessCallback) != 0) {
     AccountDb::GetInstance().Close();
     account_dir_.clear();
     char buffer[512];
-    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
-        buffer[0] != '\0') {
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
       return Fail(buffer);
     }
     return Fail("登录失败");
   }
   ClientCoreSetMediaHandler(MediaCallback, nullptr);
-  if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name,
-                                         NowMs(), error)) {
+  if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name, NowMs(), error)) {
     AccountDb::GetInstance().Close();
     account_dir_.clear();
     return Fail(error.empty() ? "保存账号失败" : error);
@@ -493,6 +467,10 @@ int ChatCore::Login(const char *connect_host, const char *server_name,
   client_id_ = client_id;
   display_name_ = name;
   logged_in_ = true;
+  std::string lan_adapter;
+  if (AccountDb::GetInstance().GetSetting("lan_adapter", lan_adapter, error) && !lan_adapter.empty()) {
+    ClientCoreSetLanAdapter(lan_adapter.c_str());
+  }
   ClearError();
   LOG_INFO("{} login", client_id_);
   return 0;
@@ -507,9 +485,7 @@ int ChatCore::GetAccountName(char *buffer, int capacity) {
     return Fail("参数无效");
   }
   const std::string name = display_name_.empty() ? client_id_ : display_name_;
-  const std::size_t copy = name.size() < static_cast<std::size_t>(capacity - 1)
-                               ? name.size()
-                               : static_cast<std::size_t>(capacity - 1);
+  const std::size_t copy = name.size() < static_cast<std::size_t>(capacity - 1) ? name.size() : static_cast<std::size_t>(capacity - 1);
   if (copy > 0) {
     std::memcpy(buffer, name.data(), copy);
   }
@@ -675,10 +651,8 @@ int ChatCore::GetLanUsers(ChatLanUser *items, int capacity, int *total) {
     LOG_ERROR("get messages failed: get lan users failed");
     return Fail("读取局域网用户失败");
   }
-  std::vector<ClientLanUser> users(
-      lan_total > 0 ? static_cast<std::size_t>(lan_total) : 0);
-  if (lan_total > 0 &&
-      ClientCoreGetLanUsers(users.data(), lan_total, &lan_total) != 0) {
+  std::vector<ClientLanUser> users(lan_total > 0 ? static_cast<std::size_t>(lan_total) : 0);
+  if (lan_total > 0 && ClientCoreGetLanUsers(users.data(), lan_total, &lan_total) != 0) {
     return Fail("读取局域网用户失败");
   }
   int count = 0;
@@ -687,14 +661,71 @@ int ChatCore::GetLanUsers(ChatLanUser *items, int capacity, int *total) {
       break;
     }
     if (items != nullptr && count < capacity) {
-      CopyField(items[count].client_id, sizeof(items[count].client_id),
-                std::string(user.client_id));
-      CopyField(items[count].display_name, sizeof(items[count].display_name),
-                std::string(user.display_name));
+      std::memset(&items[count], 0, sizeof(items[count]));
+      CopyField(items[count].client_id, sizeof(items[count].client_id), std::string(user.client_id));
+      CopyField(items[count].display_name, sizeof(items[count].display_name), std::string(user.display_name));
+      CopyField(items[count].lan_ipv4, sizeof(items[count].lan_ipv4), std::string(user.lan_ipv4));
+      items[count].lan_port = user.lan_port;
     }
     ++count;
   }
   *total = count;
+  ClearError();
+  return 0;
+}
+
+int ChatCore::GetLanAdapters(ChatLanAdapter *items, int capacity, int *total) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_) {
+    return Fail("请先登录");
+  }
+  if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+    return Fail("参数无效");
+  }
+  int adapter_total = 0;
+  if (ClientCoreGetLanAdapters(nullptr, 0, &adapter_total) != 0) {
+    return Fail("读取网卡失败");
+  }
+  std::vector<ClientLanAdapter> adapters(adapter_total > 0 ? static_cast<std::size_t>(adapter_total) : 0);
+  if (adapter_total > 0 && ClientCoreGetLanAdapters(adapters.data(), adapter_total, &adapter_total) != 0) {
+    return Fail("读取网卡失败");
+  }
+  int count = 0;
+  for (const auto &adapter : adapters) {
+    if (count >= adapter_total) {
+      break;
+    }
+    if (items != nullptr && count < capacity) {
+      std::memset(&items[count], 0, sizeof(items[count]));
+      CopyField(items[count].name, sizeof(items[count].name), std::string(adapter.name));
+      CopyField(items[count].ipv4, sizeof(items[count].ipv4), std::string(adapter.ipv4));
+    }
+    ++count;
+  }
+  *total = count;
+  ClearError();
+  return 0;
+}
+
+int ChatCore::SetLanAdapter(const char *ipv4) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_) {
+    return Fail("请先登录");
+  }
+  if (ipv4 == nullptr) {
+    return Fail("参数无效");
+  }
+  std::string error;
+  if (!AccountDb::GetInstance().SetSetting("lan_adapter", ipv4, error)) {
+    return Fail(error.empty() ? "保存网卡失败" : error);
+  }
+  if (ClientCoreSetLanAdapter(ipv4) != 0) {
+    char buffer[512];
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
+      return Fail(buffer);
+    }
+    return Fail("设置网卡失败");
+  }
   ClearError();
   return 0;
 }
@@ -724,8 +755,7 @@ int ChatCore::EnsureSession(const char *obj, char *session_id, int capacity) {
   return 0;
 }
 
-bool ChatCore::ResolveSession(const char *session_id, std::string &obj,
-                              std::string &error) {
+bool ChatCore::ResolveSession(const char *session_id, std::string &obj, std::string &error) {
   if (session_id == nullptr || session_id[0] == '\0') {
     error = "会话不存在";
     return false;
@@ -744,8 +774,7 @@ int ChatCore::GetSessions(ChatConversation *items, int capacity, int *total) {
     return Fail("参数无效");
   }
   std::string error;
-  if (!AccountDb::GetInstance().ListConversations(items, capacity, total,
-                                                  error)) {
+  if (!AccountDb::GetInstance().ListConversations(items, capacity, total, error)) {
     LOG_ERROR("get sessions failed: list conversations failed: {}", error);
     return Fail(error.empty() ? "读取通讯列表失败" : error);
   }
@@ -760,9 +789,7 @@ int ChatCore::GetSessions(ChatConversation *items, int capacity, int *total) {
         if (!media.contains("kind") || !media.contains("name")) {
           continue;
         }
-        CopyField(items[i].last_message, sizeof(items[i].last_message),
-                  MediaPreview(media["kind"].get<std::string>(),
-                               media["name"].get<std::string>()));
+        CopyField(items[i].last_message, sizeof(items[i].last_message), MediaPreview(media["kind"].get<std::string>(), media["name"].get<std::string>()));
       } catch (const std::exception &) {
       }
     }
@@ -804,8 +831,7 @@ int ChatCore::SendChatMessage(const char *session_id, const char *body) {
     return Fail("会话对象无效");
   }
   std::int64_t message_id = 0;
-  if (!AccountDb::GetInstance().AddMessage(session_id, body, &message_id,
-                                           error)) {
+  if (!AccountDb::GetInstance().AddMessage(session_id, body, &message_id, error)) {
     LOG_ERROR("send chat message failed: add message failed: {}", error);
     return Fail(error.empty() ? "保存消息失败" : error);
   }
@@ -841,8 +867,7 @@ int ChatCore::SendChatFile(const char *session_id, const char *file_path) {
     LOG_ERROR("send chat message failed: read file failed: {}", error);
     return Fail(error.empty() ? "读取文件失败" : error);
   }
-  const std::string filename =
-      SafeFileName(std::filesystem::path(file_path).filename().string());
+  const std::string filename = SafeFileName(std::filesystem::path(file_path).filename().string());
   int result = SendStoredMedia(session_id, filename, bytes, lock);
   if (result != 0) {
     LOG_ERROR("send chat message failed: send stored media failed: {}", error);
@@ -850,8 +875,7 @@ int ChatCore::SendChatFile(const char *session_id, const char *file_path) {
   return result;
 }
 
-int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data,
-                            int size) {
+int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data, int size) {
   std::unique_lock<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
     LOG_ERROR("send chat bytes failed: not logged in");
@@ -865,8 +889,7 @@ int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data,
     LOG_ERROR("send chat bytes failed: data is empty");
     return Fail("文件内容为空");
   }
-  const std::string bytes(reinterpret_cast<const char *>(data),
-                          static_cast<std::size_t>(size));
+  const std::string bytes(reinterpret_cast<const char *>(data), static_cast<std::size_t>(size));
   int result = SendStoredMedia(session_id, BytesFileName(bytes), bytes, lock);
   if (result != 0) {
     LOG_ERROR("send chat bytes failed: send stored media failed");
@@ -875,10 +898,7 @@ int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data,
   return result;
 }
 
-int ChatCore::SendStoredMedia(const char *session_id,
-                              const std::string &filename,
-                              const std::string &bytes,
-                              std::unique_lock<std::mutex> &lock) {
+int ChatCore::SendStoredMedia(const char *session_id, const std::string &filename, const std::string &bytes, std::unique_lock<std::mutex> &lock) {
   if (filename.empty()) {
     LOG_ERROR("send stored media failed: filename is empty");
     return Fail("文件名无效");
@@ -914,8 +934,7 @@ int ChatCore::SendStoredMedia(const char *session_id,
       LOG_ERROR("send stored media failed: load group failed: {}", error);
       return Fail(error.empty() ? "群组不存在" : error);
     }
-    const std::string wire =
-        std::string("HP2PFILE\n") + kind + "\n" + filename + "\n" + bytes;
+    const std::string wire = std::string("HP2PFILE\n") + kind + "\n" + filename + "\n" + bytes;
     return SendToGroup(session_id, group, stored, wire, lock);
   }
   if (!IsClientId(obj.c_str())) {
@@ -923,8 +942,7 @@ int ChatCore::SendStoredMedia(const char *session_id,
     return Fail("会话对象无效");
   }
   std::int64_t message_id = 0;
-  if (!AccountDb::GetInstance().AddMessage(session_id, stored, &message_id,
-                                           error)) {
+  if (!AccountDb::GetInstance().AddMessage(session_id, stored, &message_id, error)) {
     LOG_ERROR("send stored media failed: add message failed: {}", error);
     return Fail(error.empty() ? "保存消息失败" : error);
   }
@@ -941,23 +959,19 @@ int ChatCore::SendStoredMedia(const char *session_id,
 
 std::string ChatCore::FileKind(const std::string &filename) const {
   const auto dot = filename.find_last_of('.');
-  std::string ext =
-      dot == std::string::npos ? std::string() : filename.substr(dot + 1);
+  std::string ext = dot == std::string::npos ? std::string() : filename.substr(dot + 1);
   for (char &ch : ext) {
     if (ch >= 'A' && ch <= 'Z') {
       ch = static_cast<char>(ch - 'A' + 'a');
     }
   }
-  if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "gif" ||
-      ext == "bmp" || ext == "webp") {
+  if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "gif" || ext == "bmp" || ext == "webp") {
     return "image";
   }
-  if (ext == "mp4" || ext == "wmv" || ext == "mov" || ext == "avi" ||
-      ext == "mkv" || ext == "webm") {
+  if (ext == "mp4" || ext == "wmv" || ext == "mov" || ext == "avi" || ext == "mkv" || ext == "webm") {
     return "video";
   }
-  if (ext == "mp3" || ext == "wav" || ext == "aac" || ext == "flac" ||
-      ext == "ogg" || ext == "m4a" || ext == "wma") {
+  if (ext == "mp3" || ext == "wav" || ext == "aac" || ext == "flac" || ext == "ogg" || ext == "m4a" || ext == "wma") {
     return "audio";
   }
   return "file";
@@ -966,9 +980,7 @@ std::string ChatCore::FileKind(const std::string &filename) const {
 std::string ChatCore::SafeFileName(const std::string &filename) const {
   std::string name = std::filesystem::path(filename).filename().string();
   for (char &ch : name) {
-    if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' ||
-        ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == '\n' ||
-        ch == '\r') {
+    if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == '\n' || ch == '\r') {
       ch = '_';
     }
   }
@@ -981,8 +993,7 @@ std::string ChatCore::SafeFileName(const std::string &filename) const {
   return name;
 }
 
-std::string ChatCore::MediaPreview(const std::string &kind,
-                                   const std::string &filename) const {
+std::string ChatCore::MediaPreview(const std::string &kind, const std::string &filename) const {
   if (kind == "image") {
     return "[图片] " + filename;
   }
@@ -995,9 +1006,7 @@ std::string ChatCore::MediaPreview(const std::string &kind,
   return "[文件] " + filename;
 }
 
-bool ChatCore::SaveMediaFile(const std::string &filename,
-                             const std::string &bytes, std::string &path,
-                             std::string &error) const {
+bool ChatCore::SaveMediaFile(const std::string &filename, const std::string &bytes, std::string &path, std::string &error) const {
   if (account_dir_.empty()) {
     error = "无法获取账户工作目录";
     return false;
@@ -1024,8 +1033,7 @@ bool ChatCore::SaveMediaFile(const std::string &filename,
   return true;
 }
 
-bool ChatCore::ReadFileBytes(const std::string &path, std::string &bytes,
-                             std::string &error) const {
+bool ChatCore::ReadFileBytes(const std::string &path, std::string &bytes, std::string &error) const {
   std::error_code ec;
   const auto size = std::filesystem::file_size(path, ec);
   if (ec) {
@@ -1054,8 +1062,7 @@ bool ChatCore::ReadFileBytes(const std::string &path, std::string &bytes,
   return true;
 }
 
-int ChatCore::GetMessages(const char *session_id, ChatMessage *items,
-                          int capacity, int *total) {
+int ChatCore::GetMessages(const char *session_id, ChatMessage *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
     return Fail("请先登录");
@@ -1077,8 +1084,7 @@ int ChatCore::GetMessages(const char *session_id, ChatMessage *items,
       return Fail(error.empty() ? "群组不存在" : error);
     }
   }
-  if (!AccountDb::GetInstance().ListMessages(session_id, items, capacity, total,
-                                             error)) {
+  if (!AccountDb::GetInstance().ListMessages(session_id, items, capacity, total, error)) {
     return Fail(error.empty() ? "读取历史消息失败" : error);
   }
   ClearError();
@@ -1131,11 +1137,8 @@ int ChatCore::CreateGroup(const char *member_ids) {
   if (!AccountDb::GetInstance().ListFriends(nullptr, 0, &friend_total, error)) {
     return Fail(error.empty() ? "读取好友失败" : error);
   }
-  std::vector<ChatFriend> friends(
-      friend_total > 0 ? static_cast<std::size_t>(friend_total) : 0);
-  if (friend_total > 0 &&
-      !AccountDb::GetInstance().ListFriends(friends.data(), friend_total,
-                                            &friend_total, error)) {
+  std::vector<ChatFriend> friends(friend_total > 0 ? static_cast<std::size_t>(friend_total) : 0);
+  if (friend_total > 0 && !AccountDb::GetInstance().ListFriends(friends.data(), friend_total, &friend_total, error)) {
     return Fail(error.empty() ? "读取好友失败" : error);
   }
   std::string members = client_id_;
@@ -1265,8 +1268,7 @@ int ChatCore::DeleteGroup(const char *group_id) {
   return 0;
 }
 
-bool ChatCore::LoadGroup(const std::string &group_id, ChatGroup *group,
-                         std::string &error) {
+bool ChatCore::LoadGroup(const std::string &group_id, ChatGroup *group, std::string &error) {
   bool found = false;
   if (!AccountDb::GetInstance().GetGroup(group_id, group, &found, error)) {
     return false;
@@ -1282,26 +1284,19 @@ bool ChatCore::LoadGroup(const std::string &group_id, ChatGroup *group,
   return true;
 }
 
-bool ChatCore::IsOwnGroup(const std::string &group_id) const {
-  return group_id.rfind(client_id_ + "_", 0) == 0;
-}
+bool ChatCore::IsOwnGroup(const std::string &group_id) const { return group_id.rfind(client_id_ + "_", 0) == 0; }
 
-bool ChatCore::SendPayload(const std::string &account_id,
-                           const std::string &payload, std::string &error,
-                           std::string *via) {
+bool ChatCore::SendPayload(const std::string &account_id, const std::string &payload, std::string &error, std::string *via) {
   if (!IsClientId(account_id.c_str())) {
     error = "发送对象必须是账户id";
     return false;
   }
   char via_buffer[8] = {};
   LOG_INFO("send payload to {} with payload {}", account_id, payload);
-  if (ClientCoreSend(account_id.c_str(),
-                     reinterpret_cast<const std::uint8_t *>(payload.data()),
-                     static_cast<std::uint32_t>(payload.size()), via_buffer,
+  if (ClientCoreSend(account_id.c_str(), reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), via_buffer,
                      static_cast<int>(sizeof(via_buffer))) != 0) {
     char buffer[512];
-    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
-        buffer[0] != '\0') {
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
       error = buffer;
     } else {
       error = "发送失败";
@@ -1314,22 +1309,16 @@ bool ChatCore::SendPayload(const std::string &account_id,
   return true;
 }
 
-bool ChatCore::SendMediaPayload(const std::string &account_id,
-                                const std::string &kind, const std::string &name,
-                                const std::string &bytes, std::string &error,
-                                std::string *via) {
+bool ChatCore::SendMediaPayload(const std::string &account_id, const std::string &kind, const std::string &name, const std::string &bytes, std::string &error, std::string *via) {
   if (!IsClientId(account_id.c_str())) {
     error = "发送对象必须是账户id";
     return false;
   }
   char via_buffer[8] = {};
-  if (ClientCoreSendMedia(account_id.c_str(), kind.c_str(), name.c_str(),
-                          reinterpret_cast<const std::uint8_t *>(bytes.data()),
-                          static_cast<std::uint32_t>(bytes.size()), via_buffer,
-                          static_cast<int>(sizeof(via_buffer))) != 0) {
+  if (ClientCoreSendMedia(account_id.c_str(), kind.c_str(), name.c_str(), reinterpret_cast<const std::uint8_t *>(bytes.data()), static_cast<std::uint32_t>(bytes.size()),
+                          via_buffer, static_cast<int>(sizeof(via_buffer))) != 0) {
     char buffer[512];
-    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 &&
-        buffer[0] != '\0') {
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
       error = buffer;
     } else {
       error = "发送失败";
@@ -1342,18 +1331,13 @@ bool ChatCore::SendMediaPayload(const std::string &account_id,
   return true;
 }
 
-int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group,
-                          const std::string &stored_body,
-                          const std::string &wire_body,
-                          std::unique_lock<std::mutex> &lock) {
+int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group, const std::string &stored_body, const std::string &wire_body, std::unique_lock<std::mutex> &lock) {
   std::int64_t message_id = 0;
   std::string error;
-  if (!AccountDb::GetInstance().AddMessage(session_id, stored_body, &message_id,
-                                           error)) {
+  if (!AccountDb::GetInstance().AddMessage(session_id, stored_body, &message_id, error)) {
     return Fail(error.empty() ? "保存消息失败" : error);
   }
-  const std::string payload = client_id_ + "\nHP2PGROUP\n" +
-                              std::string(group.group_id) + "\n" + wire_body;
+  const std::string payload = client_id_ + "\nHP2PGROUP\n" + std::string(group.group_id) + "\n" + wire_body;
   const auto members = SplitMembers(group.members);
   lock.unlock();
   bool sent = false;
@@ -1379,12 +1363,9 @@ int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group,
   return FinishOutgoing(message_id, sent, via, last_error);
 }
 
-int ChatCore::FinishOutgoing(std::int64_t message_id, bool sent,
-                             const std::string &via,
-                             const std::string &send_error) {
+int ChatCore::FinishOutgoing(std::int64_t message_id, bool sent, const std::string &via, const std::string &send_error) {
   std::string error;
-  if (!AccountDb::GetInstance().UpdateMessageStatus(message_id, sent ? 1 : 2,
-                                                    sent ? via : "", error)) {
+  if (!AccountDb::GetInstance().UpdateMessageStatus(message_id, sent ? 1 : 2, sent ? via : "", error)) {
     return Fail(error.empty() ? "更新消息状态失败" : error);
   }
   if (!sent) {
@@ -1400,9 +1381,7 @@ int ChatCore::LastError(char *buffer, int capacity) {
     return 1;
   }
   const std::size_t length = error_.size();
-  const std::size_t copy = length < static_cast<std::size_t>(capacity - 1)
-                               ? length
-                               : static_cast<std::size_t>(capacity - 1);
+  const std::size_t copy = length < static_cast<std::size_t>(capacity - 1) ? length : static_cast<std::size_t>(capacity - 1);
   if (copy > 0) {
     std::memcpy(buffer, error_.data(), copy);
   }

@@ -94,7 +94,6 @@ find_package(Threads REQUIRED)
 
 add_subdirectory(common)
 add_subdirectory(server-core)
-add_subdirectory(server-app-chat)
 add_subdirectory(client-core)
 add_subdirectory(client-app-chat-core)
 if(WIN32)

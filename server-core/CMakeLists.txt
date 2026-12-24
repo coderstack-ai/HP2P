@@ -1,4 +1,5 @@
-add_library(server-core STATIC
+add_executable(server-core
+  main.cc
   server-core-export.cc
   ws/ws_server.cc
   ws/client_registry.cc
@@ -14,8 +15,8 @@ if(WIN32)
 endif()
 
 target_include_directories(server-core
-  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/ws"
     "${CMAKE_CURRENT_SOURCE_DIR}/udp")
 

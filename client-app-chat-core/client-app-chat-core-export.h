@@ -28,7 +28,14 @@ typedef struct ChatFriend {
 typedef struct ChatLanUser {
   char client_id[16];
   char display_name[128];
+  char lan_ipv4[64];
+  unsigned short lan_port;
 } ChatLanUser;
+
+typedef struct ChatLanAdapter {
+  char name[128];
+  char ipv4[64];
+} ChatLanAdapter;
 
 typedef struct ChatConversation {
   int64_t session_id;
@@ -67,6 +74,9 @@ typedef struct ChatGroup {
 
 /* 打开数据库并建表。数据库路径由内部维护。成功返回 0。 */
 CHAT_CORE_API int ChatCoreInit(void);
+
+/* 停止客户端并关闭数据库。成功返回 0。之后可以再次 Init。 */
+CHAT_CORE_API int ChatCoreDeinit(void);
 
 CHAT_CORE_API void ChatCoreShutdown(void);
 
@@ -111,6 +121,13 @@ CHAT_CORE_API int ChatCoreGetFriends(ChatFriend *items, int capacity,
 /* 读取当前局域网搜索到的用户。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetLanUsers(ChatLanUser *items, int capacity,
                                       int *total);
+
+/* 读取本机可用网卡。成功返回 0。 */
+CHAT_CORE_API int ChatCoreGetLanAdapters(ChatLanAdapter *items, int capacity,
+                                         int *total);
+
+/* 保存并应用组播网卡。ipv4 为空时使用全部网卡。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetLanAdapter(const char *ipv4);
 
 /* 读取当前账号的会话列表，最近有消息的在前。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetSessions(ChatConversation *items, int capacity,

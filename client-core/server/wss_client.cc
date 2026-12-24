@@ -153,12 +153,31 @@ WssClient::WssClient()
   LoadVerifyCerts();
   ssl_ctx_.set_verify_mode(ssl::verify_peer);
   ResetStream();
+  Start();
+}
+
+WssClient::~WssClient() { StopWorker(); }
+
+void WssClient::Start() {
+  if (worker_.joinable()) {
+    return;
+  }
+  stopping_.store(false);
+  closing_.store(false);
+  loop_started_.store(false);
+  host_applied_.store(false);
+  running_.store(false);
+  logged_in_.store(false);
+  writing_ = false;
+  queue_.clear();
+  ResetStream();
+  ioc_.restart();
   work_ = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
       ioc_.get_executor());
   worker_ = std::thread([this] { Run(); });
 }
 
-WssClient::~WssClient() { StopWorker(); }
+void WssClient::Shutdown() { StopWorker(); }
 
 void WssClient::Run() {
   {

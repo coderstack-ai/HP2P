@@ -158,6 +158,7 @@ public sealed partial class HomeWindow : Window
         StopChatTimer();
         _trayIcon?.Dispose();
         _trayIcon = null;
+        App.Quit();
     }
 
     private void OnDragPressed(object sender, PointerRoutedEventArgs e)
@@ -236,6 +237,7 @@ public sealed partial class HomeWindow : Window
         try
         {
             ApplyDisplayName(ChatCore.GetAccountName());
+            ShowCurrentPage();
             ShowPlaceholderPane();
             RefreshLists();
         }
@@ -244,11 +246,19 @@ public sealed partial class HomeWindow : Window
         }
     }
 
+    private void ShowCurrentPage()
+    {
+        var settings = _nav == HomeNav.Settings;
+        WorkspacePage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        SettingsPane.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void OnShowChats(object sender, RoutedEventArgs e)
     {
         _nav = HomeNav.Chats;
         ResetLanPull();
         SetNavState();
+        ShowCurrentPage();
         if (string.IsNullOrEmpty(_selectedSessionId))
         {
             ShowPlaceholderPane();
@@ -265,6 +275,7 @@ public sealed partial class HomeWindow : Window
         _nav = HomeNav.Contacts;
         ResetLanPull();
         SetNavState();
+        ShowCurrentPage();
         ShowPlaceholderPane();
         RefreshLists();
     }
@@ -274,6 +285,7 @@ public sealed partial class HomeWindow : Window
         _nav = HomeNav.Groups;
         ResetLanPull();
         SetNavState();
+        ShowCurrentPage();
         ShowPlaceholderPane();
         RefreshLists();
     }
@@ -282,6 +294,7 @@ public sealed partial class HomeWindow : Window
     {
         _nav = HomeNav.Lan;
         SetNavState();
+        ShowCurrentPage();
         ShowPlaceholderPane();
         RefreshLists();
     }
@@ -326,10 +339,9 @@ public sealed partial class HomeWindow : Window
     {
         _lanSessionId = item.SessionId;
         _lanPeerTitle = item.Title;
-        _selectedSessionId = item.SessionId;
         LanProfileAvatar.Text = FirstChar(item.Title);
         LanProfileName.Text = item.Title;
-        LanProfileId.Text = item.SessionId;
+        LanProfileEndpoint.Text = item.EndpointText;
         LanProfileStatus.Text = "";
         LanProfileButton.Content = IsFriend(item.SessionId) ? "发送消息" : "添加到通讯录";
         PlaceholderPane.Visibility = Visibility.Collapsed;
@@ -343,7 +355,6 @@ public sealed partial class HomeWindow : Window
     {
         _contactSessionId = item.SessionId;
         _contactPeerTitle = item.Title;
-        _selectedSessionId = item.SessionId;
         ContactProfileAvatar.Text = FirstChar(item.Title);
         ContactProfileName.Text = item.Title;
         ContactProfileId.Text = item.SessionId;
@@ -358,7 +369,6 @@ public sealed partial class HomeWindow : Window
     {
         _groupId = item.SessionId;
         _groupTitle = item.Title;
-        _selectedSessionId = item.SessionId;
         GroupProfileAvatar.Text = FirstChar(item.Title);
         GroupProfileName.Text = item.Title;
         GroupProfileId.Text = item.SessionId;
@@ -462,6 +472,7 @@ public sealed partial class HomeWindow : Window
         }
         _nav = HomeNav.Chats;
         SetNavState();
+        ShowCurrentPage();
         OpenChat(_groupId, _groupTitle);
         RefreshLists();
     }
@@ -552,6 +563,7 @@ public sealed partial class HomeWindow : Window
         }
         _nav = HomeNav.Chats;
         SetNavState();
+        ShowCurrentPage();
         OpenChat(_contactSessionId, _contactPeerTitle);
         RefreshLists();
     }
@@ -580,6 +592,7 @@ public sealed partial class HomeWindow : Window
             {
                 _nav = HomeNav.Chats;
                 SetNavState();
+                ShowCurrentPage();
                 OpenChat(_lanSessionId, _lanPeerTitle);
                 RefreshLists();
                 return;
@@ -709,6 +722,7 @@ public sealed partial class HomeWindow : Window
         {
             lanIcon.Foreground = Brush(_nav == HomeNav.Lan ? "#07C160" : "#7A7A7A");
         }
+        SettingsNavIcon.Foreground = Brush(_nav == HomeNav.Settings ? "#07C160" : "#5A5A5A");
         ToolTipService.SetToolTip(AddButton, _nav == HomeNav.Groups ? "创建群组" : "添加好友");
     }
 
@@ -716,6 +730,10 @@ public sealed partial class HomeWindow : Window
 
     private void OnToggleSettings(object sender, RoutedEventArgs e)
     {
+        _nav = HomeNav.Settings;
+        ResetLanPull();
+        SetNavState();
+        ShowCurrentPage();
         NameBox.Text = _displayName;
         SettingsStatus.Text = "";
         try
@@ -726,14 +744,35 @@ public sealed partial class HomeWindow : Window
         {
             BlockStrangerBox.IsChecked = false;
         }
-        SettingsPanel.Visibility = Visibility.Visible;
+        LoadNicList();
         NameBox.Focus(FocusState.Programmatic);
     }
 
-    private void OnCancelSettings(object sender, RoutedEventArgs e)
+    private void LoadNicList()
     {
-        SettingsPanel.Visibility = Visibility.Collapsed;
-        SettingsStatus.Text = "";
+        NicBox.Items.Clear();
+        try
+        {
+            var saved = ChatCore.GetAccountSetting("lan_adapter");
+            ChatLanAdapter? selected = null;
+            foreach (var adapter in ChatCore.GetLanAdapters())
+            {
+                NicBox.Items.Add(adapter);
+                if (selected == null && (string.IsNullOrEmpty(saved) || adapter.Ipv4 == saved))
+                {
+                    selected = adapter;
+                }
+                if (adapter.Ipv4 == saved)
+                {
+                    selected = adapter;
+                }
+            }
+            NicBox.SelectedItem = selected;
+        }
+        catch (Exception ex)
+        {
+            SettingsStatus.Text = ex.Message;
+        }
     }
 
     private void OnSaveSettings(object sender, RoutedEventArgs e)
@@ -744,9 +783,12 @@ public sealed partial class HomeWindow : Window
             ChatCore.SetAccountName(name);
             ChatCore.SetAccountSetting("block_stranger_message",
                 BlockStrangerBox.IsChecked == true ? "1" : "0");
+            if (NicBox.SelectedItem is ChatLanAdapter adapter)
+            {
+                ChatCore.SetLanAdapter(adapter.Ipv4);
+            }
             ApplyDisplayName(name);
             SettingsStatus.Text = "";
-            SettingsPanel.Visibility = Visibility.Collapsed;
         }
         catch (Exception ex)
         {
@@ -870,7 +912,7 @@ public sealed partial class HomeWindow : Window
 
     private void OnSessionSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (SessionList.SelectedItem is not SessionItem item)
+        if (sender is not ListView list || list.SelectedItem is not SessionItem item)
         {
             return;
         }
@@ -1127,6 +1169,10 @@ public sealed partial class HomeWindow : Window
 
     private void RefreshLists()
     {
+        if (_nav == HomeNav.Settings)
+        {
+            return;
+        }
         _allSessions.Clear();
         if (_nav == HomeNav.Contacts)
         {
@@ -1138,10 +1184,16 @@ public sealed partial class HomeWindow : Window
         }
         else if (_nav == HomeNav.Lan)
         {
-            foreach (var user in ChatCore.GetLanUsers())
+            try
             {
-                var title = string.IsNullOrEmpty(user.DisplayName) ? user.ClientId : user.DisplayName;
-                _allSessions.Add(new SessionItem(user.ClientId, title, user.ClientId, ""));
+                foreach (var user in ChatCore.GetLanUsers())
+                {
+                    var title = string.IsNullOrEmpty(user.DisplayName) ? user.ClientId : user.DisplayName;
+                    _allSessions.Add(new SessionItem(user.ClientId, title, user.ClientId, "", user.LanIpv4, user.LanPort));
+                }
+            }
+            catch (Exception)
+            {
             }
         }
         else if (_nav == HomeNav.Groups)
@@ -1167,7 +1219,14 @@ public sealed partial class HomeWindow : Window
         ApplyFilter();
         if (_nav == HomeNav.Chats && !string.IsNullOrEmpty(_selectedSessionId))
         {
-            LoadMessages(_selectedSessionId);
+            try
+            {
+                LoadMessages(_selectedSessionId);
+            }
+            catch (Exception)
+            {
+                ShowPlaceholderPane();
+            }
         }
     }
 
@@ -1185,11 +1244,19 @@ public sealed partial class HomeWindow : Window
                 _sessions.Add(item);
             }
         }
-        if (!string.IsNullOrEmpty(_selectedSessionId))
+        var selectedId = _nav switch
+        {
+            HomeNav.Lan => _lanSessionId,
+            HomeNav.Contacts => _contactSessionId,
+            HomeNav.Groups => _groupId,
+            HomeNav.Chats => _selectedSessionId,
+            _ => null,
+        };
+        if (!string.IsNullOrEmpty(selectedId))
         {
             foreach (var item in _sessions)
             {
-                if (item.SessionId == _selectedSessionId)
+                if (item.SessionId == selectedId)
                 {
                     SessionList.SelectedItem = item;
                     break;
@@ -1464,17 +1531,20 @@ public sealed partial class HomeWindow : Window
         Contacts,
         Groups,
         Lan,
+        Settings,
     }
 
     public sealed class SessionItem
     {
-        public SessionItem(string sessionId, string title, string preview, string timeText)
+        public SessionItem(string sessionId, string title, string preview, string timeText, string lanIpv4 = "", int lanPort = 0)
         {
             SessionId = sessionId;
             Title = title;
             Preview = preview;
             TimeText = timeText;
             Avatar = FirstChar(title);
+            LanIpv4 = lanIpv4;
+            LanPort = lanPort;
         }
 
         public string SessionId { get; }
@@ -1482,6 +1552,9 @@ public sealed partial class HomeWindow : Window
         public string Preview { get; }
         public string TimeText { get; }
         public string Avatar { get; }
+        public string LanIpv4 { get; }
+        public int LanPort { get; }
+        public string EndpointText => string.IsNullOrEmpty(LanIpv4) ? "" : LanIpv4 + ":" + LanPort;
     }
 
     public sealed class MessageItem

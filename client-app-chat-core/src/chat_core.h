@@ -15,6 +15,7 @@ public:
   ChatCore &operator=(const ChatCore &) = delete;
 
   int Init();
+  int Deinit();
   void Shutdown();
   int GetServers(ChatServer *items, int capacity, int *total);
   int GetUsernames(ChatUsername *items, int capacity, int *total);
@@ -29,6 +30,8 @@ public:
   int DeleteFriend(const char *friend_id);
   int GetFriends(ChatFriend *items, int capacity, int *total);
   int GetLanUsers(ChatLanUser *items, int capacity, int *total);
+  int GetLanAdapters(ChatLanAdapter *items, int capacity, int *total);
+  int SetLanAdapter(const char *ipv4);
   int GetSessions(ChatConversation *items, int capacity, int *total);
   int EnsureSession(const char *obj, char *session_id, int capacity);
   int SendChatMessage(const char *session_id, const char *body);

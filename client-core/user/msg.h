@@ -22,13 +22,21 @@ public:
   Msg(const Msg &) = delete;
   Msg &operator=(const Msg &) = delete;
 
-  void Start(const std::string &client_id);
+  // 保存本机客户端 ID。已经 Start 时立刻启动 QUIC。
+  void SetClientId(const std::string &client_id);
+  // 启动本机 UDP。客户端 ID 已设置时同时启动 QUIC。已经启动时直接返回。
+  void Start();
+  // 停止 QUIC 和本机 UDP，并清掉当前连接。之后可以再次 Start。
+  void Shutdown();
+  // 设置业务消息接收回调。payload 原样交给调用方。handler 可以为空。
   void SetBusinessHandler(std::function<void(const std::string &payload)> handler);
+  // 设置媒体接收回调。kind 为 image、video、audio 或 file。handler 可以为空。
   void SetMediaHandler(std::function<void(const std::string &account_id,
                                           const std::string &kind,
                                           const std::string &name,
                                           const std::string &bytes)>
                            handler);
+  // 设置实时流接收回调。kind 为 1 音频、2 视频。handler 可以为空。
   void SetStreamHandler(
       std::function<void(const std::string &account_id, int kind,
                          const std::uint8_t *data, std::uint32_t size)>
@@ -60,6 +68,8 @@ private:
   void PumpQuic();
   void Deliver(const std::string &payload);
   bool IsClientId(const std::string &id) const;
+  // 客户端 ID 已就绪时启动 QUIC，并写入局域网端口。
+  void StartQuic();
 
   std::string client_id_;
   unsigned short lan_port_ = 0;
@@ -70,6 +80,7 @@ private:
   std::vector<std::shared_ptr<QuicConn>> pending_quic_;
   std::map<std::string, bool> udp_peers_;
   std::function<void(const std::string &)> business_handler_;
+  bool started_ = false;
   bool running_ = false;
 };
 

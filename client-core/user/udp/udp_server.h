@@ -19,7 +19,6 @@ public:
   void Start();
   void Stop();
 
-  unsigned short Port() const;
   void SendTo(const std::string &ip, unsigned short port, const std::string &bytes);
   void SetHandler(std::function<void(const std::string &ip, unsigned short port,
                                      const std::string &bytes)>

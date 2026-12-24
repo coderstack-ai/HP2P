@@ -4,6 +4,8 @@
 
 extern "C" int ChatCoreInit(void) { return ChatCore::GetInstance().Init(); }
 
+extern "C" int ChatCoreDeinit(void) { return ChatCore::GetInstance().Deinit(); }
+
 extern "C" void ChatCoreShutdown(void) { ChatCore::GetInstance().Shutdown(); }
 
 extern "C" int ChatCoreGetServers(ChatServer *items, int capacity, int *total) {
@@ -54,6 +56,15 @@ extern "C" int ChatCoreGetFriends(ChatFriend *items, int capacity, int *total) {
 extern "C" int ChatCoreGetLanUsers(ChatLanUser *items, int capacity,
                                    int *total) {
   return ChatCore::GetInstance().GetLanUsers(items, capacity, total);
+}
+
+extern "C" int ChatCoreGetLanAdapters(ChatLanAdapter *items, int capacity,
+                                      int *total) {
+  return ChatCore::GetInstance().GetLanAdapters(items, capacity, total);
+}
+
+extern "C" int ChatCoreSetLanAdapter(const char *ipv4) {
+  return ChatCore::GetInstance().SetLanAdapter(ipv4);
 }
 
 extern "C" int ChatCoreGetSessions(ChatConversation *items, int capacity,

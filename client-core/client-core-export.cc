@@ -29,19 +29,25 @@ static void CopyField(char *dest, std::size_t capacity, const std::string &src) 
 
 extern "C" int ClientCoreInit() {
   try {
-    Mul::GetInstance();
-    UdpClient::GetInstance();
-    WssClient::GetInstance();
+    Mul::GetInstance().Start();
+    UdpClient::GetInstance().Start();
+    WssClient::GetInstance().Start();
+    Msg::GetInstance().Start();
+  } catch (const std::exception &ex) {
+    LOG_ERROR("{}", ex.what());
+    SetLastError(ex.what());
+    return 1;
+  }
+  return 0;
+}
 
-    // if (!fn) {
-    //   Msg::GetInstance().SetBusinessHandler(nullptr);
-    // } else {
-    //   Msg::GetInstance().SetBusinessHandler([fn, user](const std::string &payload) {
-    //     fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), user);
-    //   });
-    // }
-    // Msg::GetInstance().Start(client_id);
-    // SetLastError("");
+extern "C" int ClientCoreDeinit() {
+  try {
+    WssClient::GetInstance().Shutdown();
+    UdpClient::GetInstance().Shutdown();
+    Msg::GetInstance().Shutdown();
+    Mul::GetInstance().Shutdown();
+    SetLastError("");
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());
     SetLastError(ex.what());
@@ -51,13 +57,21 @@ extern "C" int ClientCoreInit() {
 }
 
 extern "C" int ClientCoreCreate(const char *connect_host, const char *server_name, const char *client_id, const char *client_name, const char *broadcast_type,
-                                ClientCoreBusinessFn fn, void *user) {
+                                ClientCoreBusinessFn fn) {
   try {
     LOG_INFO("client_id={}, client_name={}, broadcast_type={}, server_name={}", client_id, client_name, broadcast_type, server_name);
 
     Mul::GetInstance().SetClient(client_id, client_name);
     Mul::GetInstance().SetBroadcastType(broadcast_type);
     Mul::GetInstance().SetServerName(server_name);
+    Msg::GetInstance().SetClientId(client_id);
+    if (!fn) {
+      Msg::GetInstance().SetBusinessHandler(nullptr);
+    } else {
+      Msg::GetInstance().SetBusinessHandler([fn](const std::string &payload) {
+        fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), nullptr);
+      });
+    }
     UdpClient::GetInstance().SetServerHost(connect_host);
     WssClient::GetInstance().SetClient(client_id, client_name);
     WssClient::GetInstance().SetHost(connect_host, server_name);
@@ -70,15 +84,6 @@ extern "C" int ClientCoreCreate(const char *connect_host, const char *server_nam
     }
     SetLastError(WssClient::GetInstance().GetLoginError());
     return 1;
-    // if (!fn) {
-    //   Msg::GetInstance().SetBusinessHandler(nullptr);
-    // } else {
-    //   Msg::GetInstance().SetBusinessHandler([fn, user](const std::string &payload) {
-    //     fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), user);
-    //   });
-    // }
-    // Msg::GetInstance().Start(client_id);
-    // SetLastError("");
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());
     SetLastError(ex.what());
@@ -105,14 +110,52 @@ extern "C" int ClientCoreGetLanUsers(ClientLanUser *items, int capacity, int *to
     int count = 0;
     for (const auto &user : users) {
       if (items != nullptr && count < capacity) {
+        std::memset(&items[count], 0, sizeof(items[count]));
         CopyField(items[count].client_id, sizeof(items[count].client_id), user.client_id);
         CopyField(items[count].display_name, sizeof(items[count].display_name), user.display_name);
+        CopyField(items[count].lan_ipv4, sizeof(items[count].lan_ipv4), user.lan_ipv4);
+        items[count].lan_port = user.lan_port;
       }
       ++count;
     }
     *total = count;
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());
+    return 1;
+  }
+  return 0;
+}
+
+extern "C" int ClientCoreGetLanAdapters(ClientLanAdapter *items, int capacity, int *total) {
+  try {
+    if (total == nullptr || capacity < 0 || (capacity > 0 && items == nullptr)) {
+      throw std::runtime_error("invalid lan adapter buffer");
+    }
+    const auto adapters = Mul::GetInstance().ListAdapters();
+    int count = 0;
+    for (const auto &adapter : adapters) {
+      if (items != nullptr && count < capacity) {
+        std::memset(&items[count], 0, sizeof(items[count]));
+        CopyField(items[count].name, sizeof(items[count].name), adapter.name);
+        CopyField(items[count].ipv4, sizeof(items[count].ipv4), adapter.ipv4);
+      }
+      ++count;
+    }
+    *total = count;
+  } catch (const std::exception &ex) {
+    LOG_ERROR("{}", ex.what());
+    return 1;
+  }
+  return 0;
+}
+
+extern "C" int ClientCoreSetLanAdapter(const char *ipv4) {
+  try {
+    Mul::GetInstance().SetInterface(ipv4 == nullptr ? "" : ipv4);
+    SetLastError("");
+  } catch (const std::exception &ex) {
+    LOG_ERROR("{}", ex.what());
+    SetLastError(ex.what());
     return 1;
   }
   return 0;

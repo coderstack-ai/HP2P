@@ -50,32 +50,62 @@ Msg &Msg::GetInstance() {
   return instance;
 }
 
-void Msg::Start(const std::string &client_id) {
-  if (running_) {
-    return;
-  }
+void Msg::SetClientId(const std::string &client_id) {
   if (!IsClientId(client_id)) {
     throw std::runtime_error("invalid client id");
   }
   client_id_ = client_id;
+  if (started_ && !running_) {
+    StartQuic();
+  }
+}
 
+void Msg::Start() {
+  if (started_) {
+    return;
+  }
   UdpServer::GetInstance().Start();
-  WssClient::GetInstance().SetLanPort(UdpServer::GetInstance().Port());
   UdpServer::GetInstance().SetHandler(
       [this](const std::string &ip, unsigned short port,
              const std::string &bytes) { OnUdpPacket(ip, port, bytes); });
+  started_ = true;
+  if (IsClientId(client_id_)) {
+    StartQuic();
+  }
+}
 
+void Msg::StartQuic() {
+  if (running_) {
+    return;
+  }
   QuicEngine::GetInstance().SetMessageHandler(
       [this](const std::string &payload) { Deliver(payload); });
   QuicEngine::GetInstance().SetAcceptHandler(
       [this](std::shared_ptr<QuicConn> conn) { OnQuicAccepted(std::move(conn)); });
   QuicEngine::GetInstance().SetPumpHandler([this] { PumpQuic(); });
-  QuicEngine::GetInstance().Start(client_id);
+  QuicEngine::GetInstance().Start(client_id_);
   lan_port_ = QuicEngine::GetInstance().Port();
   Mul::GetInstance().SetLanPort(lan_port_);
-
   running_ = true;
   LOG_INFO("msg lan listen {}", lan_port_);
+}
+
+void Msg::Shutdown() {
+  if (!started_) {
+    return;
+  }
+  started_ = false;
+  running_ = false;
+  QuicEngine::GetInstance().Stop();
+  UdpServer::GetInstance().SetHandler(nullptr);
+  UdpServer::GetInstance().Stop();
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    quic_conns_.clear();
+    pending_quic_.clear();
+    udp_peers_.clear();
+  }
+  lan_port_ = 0;
 }
 
 void Msg::SetBusinessHandler(
@@ -141,14 +171,19 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via) {
 
   std::string lan_ip;
   unsigned short lan_port = 0;
-  if (FindLan(account_id, &lan_ip, &lan_port) &&
-      ConnectQuic(account_id, lan_ip, lan_port, false, "LAN", false)) {
+  if (!FindLan(account_id, &lan_ip, &lan_port)) {
+    LOG_ERROR("ensure quic lan miss {}", account_id);
+    return false;
+  }
+  LOG_INFO("ensure quic lan {} {}:{}", account_id, lan_ip, lan_port);
+  if (ConnectQuic(account_id, lan_ip, lan_port, false, "LAN", false)) {
     if (via != nullptr) {
       *via = "LAN";
     }
     return true;
   }
-
+  LOG_ERROR("ensure quic lan connect failed {} {}:{}", account_id, lan_ip,
+            lan_port);
   return false;
 }
 
@@ -209,13 +244,19 @@ bool Msg::SendRealtime(const std::string &account_id, int kind,
 
 bool Msg::FindLan(const std::string &account_id, std::string *ipv4,
                   unsigned short *port) {
-  for (const auto &user : Mul::GetInstance().GetUsers()) {
+  const auto users = Mul::GetInstance().GetUsers();
+  for (const auto &user : users) {
     if (user.client_id == account_id && !user.lan_ipv4.empty() &&
         user.lan_port != 0) {
       *ipv4 = user.lan_ipv4;
       *port = user.lan_port;
       return true;
     }
+  }
+  LOG_ERROR("find lan miss {} users={}", account_id, users.size());
+  for (const auto &user : users) {
+    LOG_ERROR("find lan user {} {}:{}", user.client_id, user.lan_ipv4,
+              user.lan_port);
   }
   return false;
 }

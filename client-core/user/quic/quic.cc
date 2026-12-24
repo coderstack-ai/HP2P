@@ -3,6 +3,8 @@
 #include "logger.h"
 
 #include <openssl/bio.h>
+#include <openssl/bioerr.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/quic.h>
 #include <openssl/ssl.h>
@@ -40,7 +42,7 @@ namespace {
 constexpr auto kConnectTimeout = std::chrono::seconds(3);
 constexpr auto kSendTimeout = std::chrono::seconds(5);
 constexpr std::size_t kMaxMediaBytes = 64 * 1024 * 1024;
-constexpr unsigned char kAlpn[] = {7, 'h', 'p', '2', 'p', '/', '1'};
+constexpr unsigned char kAlpn[] = {6, 'h', 'p', '2', 'p', '/', '1'};
 constexpr unsigned short kMinPort = 10000;
 constexpr unsigned short kMaxPort = 20000;
 
@@ -287,10 +289,13 @@ int PunchRead(BIO *bio, char *data, int len) {
 int PunchSendmmsg(BIO *bio, BIO_MSG *msg, size_t stride, size_t num_msg,
                   uint64_t, size_t *msgs_processed) {
   auto *state = static_cast<PunchBio *>(BIO_get_data(bio));
+  if (msgs_processed != nullptr) {
+    *msgs_processed = 0;
+  }
   if (state == nullptr || msg == nullptr || msgs_processed == nullptr) {
+    ERR_raise(ERR_LIB_BIO, ERR_R_PASSED_NULL_PARAMETER);
     return 0;
   }
-  *msgs_processed = 0;
   for (size_t i = 0; i < num_msg; ++i) {
     auto *item = reinterpret_cast<BIO_MSG *>(reinterpret_cast<char *>(msg) +
                                             i * stride);
@@ -314,16 +319,23 @@ int PunchSendmmsg(BIO *bio, BIO_MSG *msg, size_t stride, size_t num_msg,
               std::string(static_cast<const char *>(item->data), item->data_len));
     ++(*msgs_processed);
   }
-  return *msgs_processed > 0 ? 1 : 0;
+  if (*msgs_processed == 0) {
+    ERR_raise(ERR_LIB_BIO, BIO_R_NON_FATAL);
+    return 0;
+  }
+  return 1;
 }
 
 int PunchRecvmmsg(BIO *bio, BIO_MSG *msg, size_t stride, size_t num_msg,
                   uint64_t, size_t *msgs_processed) {
   auto *state = static_cast<PunchBio *>(BIO_get_data(bio));
+  if (msgs_processed != nullptr) {
+    *msgs_processed = 0;
+  }
   if (state == nullptr || msg == nullptr || msgs_processed == nullptr) {
+    ERR_raise(ERR_LIB_BIO, ERR_R_PASSED_NULL_PARAMETER);
     return 0;
   }
-  *msgs_processed = 0;
   for (size_t i = 0; i < num_msg; ++i) {
     auto *item = reinterpret_cast<BIO_MSG *>(reinterpret_cast<char *>(msg) +
                                             i * stride);
@@ -352,7 +364,7 @@ int PunchRecvmmsg(BIO *bio, BIO_MSG *msg, size_t stride, size_t num_msg,
     ++(*msgs_processed);
   }
   if (*msgs_processed == 0) {
-    BIO_set_retry_read(bio);
+    ERR_raise(ERR_LIB_BIO, BIO_R_NON_FATAL);
     return 0;
   }
   return 1;
@@ -578,6 +590,7 @@ public:
     if (fd_ < 0) {
       throw std::runtime_error("quic udp client bind failed");
     }
+    ipv6_ = ip.empty() || PeerIsIpv6(ip) || ip == "::";
     running_ = true;
     closing_ = false;
     worker_ = std::thread([this] { RecvLoop(); });
@@ -620,7 +633,21 @@ public:
     }
     sockaddr_storage storage{};
     int addr_len = 0;
-    if (address.is_v4()) {
+    if (ipv6_) {
+      auto *addr = reinterpret_cast<sockaddr_in6 *>(&storage);
+      addr->sin6_family = AF_INET6;
+      addr->sin6_port = htons(port);
+      boost::asio::ip::address_v6::bytes_type raw{};
+      if (address.is_v4()) {
+        raw = boost::asio::ip::make_address_v6(boost::asio::ip::v4_mapped,
+                                              address.to_v4())
+                  .to_bytes();
+      } else {
+        raw = address.to_v6().to_bytes();
+      }
+      std::memcpy(&addr->sin6_addr, raw.data(), raw.size());
+      addr_len = sizeof(sockaddr_in6);
+    } else if (address.is_v4()) {
       auto *addr = reinterpret_cast<sockaddr_in *>(&storage);
       addr->sin_family = AF_INET;
       addr->sin_port = htons(port);
@@ -628,16 +655,15 @@ public:
       std::memcpy(&addr->sin_addr, raw.data(), raw.size());
       addr_len = sizeof(sockaddr_in);
     } else {
-      auto *addr = reinterpret_cast<sockaddr_in6 *>(&storage);
-      addr->sin6_family = AF_INET6;
-      addr->sin6_port = htons(port);
-      const auto raw = address.to_v6().to_bytes();
-      std::memcpy(&addr->sin6_addr, raw.data(), raw.size());
-      addr_len = sizeof(sockaddr_in6);
+      return;
     }
     std::lock_guard<std::mutex> lock(send_mu_);
-    sendto(fd_, bytes.data(), static_cast<int>(bytes.size()), 0,
-           reinterpret_cast<sockaddr *>(&storage), addr_len);
+    const int sent =
+        sendto(fd_, bytes.data(), static_cast<int>(bytes.size()), 0,
+               reinterpret_cast<sockaddr *>(&storage), addr_len);
+    if (sent < 0) {
+      LOG_ERROR("quic udp send {}:{} failed", ip, port);
+    }
   }
 
 private:
@@ -695,6 +721,7 @@ private:
       handler_;
   bool running_ = false;
   bool closing_ = false;
+  bool ipv6_ = false;
 };
 
 QuicConn::QuicConn(std::string local_id) : local_id_(std::move(local_id)) {}
@@ -715,6 +742,7 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
                            unsigned short port, const std::string &via,
                            bool ipv6) {
   if (account_id.empty() || ip.empty() || port == 0) {
+    LOG_ERROR("quic start client invalid {} {}:{}", account_id, ip, port);
     return false;
   }
   {
@@ -727,18 +755,27 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
   auto udp = std::make_unique<QuicUdpClient>();
   try {
     udp->Start(ipv6 || PeerIsIpv6(ip) ? "::" : "0.0.0.0", 0);
-  } catch (const std::exception &) {
+  } catch (const std::exception &ex) {
+    LOG_ERROR("quic start client udp {}: {}", account_id, ex.what());
     return false;
   }
 
   SSL_CTX *ctx = QuicEngine::GetInstance().ClientCtx();
   if (ctx == nullptr) {
+    LOG_ERROR("quic start client ctx missing {}", account_id);
+    return false;
+  }
+  if (SSL_CTX_set_alpn_protos(ctx, kAlpn, sizeof(kAlpn)) != 0) {
+    LOG_ERROR("quic start client alpn ctx {}", account_id);
     return false;
   }
   SSL *ssl = SSL_new(ctx);
   BIO *bio = NewPunchBio();
   BIO_ADDR *peer = MakeBioAddr(ip, port);
   if (ssl == nullptr || bio == nullptr || peer == nullptr) {
+    LOG_ERROR("quic start client alloc {} ssl={} bio={} peer={} err={}",
+              account_id, ssl != nullptr, bio != nullptr, peer != nullptr,
+              ERR_error_string(ERR_get_error(), nullptr));
     BIO_ADDR_free(peer);
     SSL_free(ssl);
     BIO_free(bio);
@@ -752,13 +789,18 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
   BIO_ctrl(bio, BIO_CTRL_DGRAM_SET_PEER, 0, peer);
   BIO_ctrl(bio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, peer);
   SSL_set_bio(ssl, bio, bio);
-  const bool ok =
-      SSL_set_default_stream_mode(ssl, SSL_DEFAULT_STREAM_MODE_NONE) &&
-      SSL_set1_initial_peer_addr(ssl, peer) &&
-      SSL_set_alpn_protos(ssl, kAlpn, sizeof(kAlpn)) == 0 &&
-      SSL_set_blocking_mode(ssl, 0);
+  const int stream_mode =
+      SSL_set_default_stream_mode(ssl, SSL_DEFAULT_STREAM_MODE_NONE);
+  const int peer_ok = SSL_set1_initial_peer_addr(ssl, peer);
+  const int alpn_ok = SSL_set_alpn_protos(ssl, kAlpn, sizeof(kAlpn)) == 0;
+  const int block_ok = SSL_set_blocking_mode(ssl, 0);
+  const bool ok = stream_mode && peer_ok && alpn_ok && block_ok;
   BIO_ADDR_free(peer);
   if (!ok) {
+    LOG_ERROR(
+        "quic start client ssl {} {}:{} stream={} peer={} alpn={} block={} err={}",
+        account_id, ip, port, stream_mode, peer_ok, alpn_ok, block_ok,
+        ERR_error_string(ERR_get_error(), nullptr));
     SSL_free(ssl);
     return false;
   }
@@ -780,20 +822,26 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
                              const std::string &bytes) {
     OnDatagram(from_ip, from_port, bytes);
   });
+  LOG_INFO("quic start client {} {}:{} local {}", account_id, ip, port,
+           udp_ptr->Port());
   return true;
 }
 
 bool QuicConn::WaitReady() {
   const auto deadline = std::chrono::steady_clock::now() + kConnectTimeout;
   while (std::chrono::steady_clock::now() < deadline) {
+    Pump();
     if (Ready()) {
       return true;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
+  Pump();
   if (Ready()) {
     return true;
   }
+  LOG_ERROR("quic wait ready timeout {} identified={} handshake={}", account_id_,
+            identified_, handshake_done_);
   Close();
   return false;
 }
@@ -842,6 +890,8 @@ bool QuicConn::SendAppMessage(const std::string &payload) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     if (!identified_ || control_.ssl == nullptr) {
+      LOG_ERROR("quic send app not ready {} identified={} control={}",
+                account_id_, identified_, control_.ssl != nullptr);
       return false;
     }
     const auto frame = Frame(payload);
@@ -851,9 +901,11 @@ bool QuicConn::SendAppMessage(const std::string &payload) {
   }
   const auto deadline = std::chrono::steady_clock::now() + kSendTimeout;
   while (std::chrono::steady_clock::now() < deadline) {
+    Pump();
     {
       std::lock_guard<std::mutex> lock(mu_);
       if (!identified_ || control_.ssl == nullptr) {
+        LOG_ERROR("quic send app closed {}", account_id_);
         return false;
       }
       if (control_.flushed_bytes >= target) {
@@ -862,6 +914,7 @@ bool QuicConn::SendAppMessage(const std::string &payload) {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
+  LOG_ERROR("quic send app timeout {}", account_id_);
   return false;
 }
 
@@ -921,6 +974,11 @@ void QuicConn::Drive() {
   if (!handshake_done_) {
     const int rc = outbound_ ? SSL_connect(ssl_) : SSL_accept(ssl_);
     if (rc != 1) {
+      const int err = SSL_get_error(ssl_, rc);
+      if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+        LOG_ERROR("quic handshake {} err={} {}", account_id_, err,
+                  ERR_error_string(ERR_get_error(), nullptr));
+      }
       return;
     }
     handshake_done_ = true;
@@ -1202,6 +1260,10 @@ void QuicEngine::Start(const std::string &client_id) {
   SSL_CTX_set_verify(impl_->client_ctx, SSL_VERIFY_NONE, nullptr);
   SSL_CTX_set_alpn_select_cb(impl_->server_ctx, SelectAlpn, nullptr);
   SSL_CTX_set_default_verify_paths(impl_->client_ctx);
+  if (SSL_CTX_set_alpn_protos(impl_->client_ctx, kAlpn, sizeof(kAlpn)) != 0) {
+    Stop();
+    throw std::runtime_error("quic alpn failed");
+  }
 
   impl_->udp = std::make_unique<QuicUdpClient>();
   bool bound = false;

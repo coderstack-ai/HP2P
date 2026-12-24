@@ -35,8 +35,14 @@ public:
   void SetBroadcastType(const std::string &broadcast_type);
   // 保存服务器名。
   void SetServerName(const std::string &server_name);
-  // 设置本机局域网端口。端口非 0 且已经启动时，立刻宣告一次。
+  // 设置本机局域网端口。已经启动时立刻宣告一次。端口为 0 时仍会广播。
   void SetLanPort(unsigned short lan_port);
+  // 指定发送使用的网卡 IPv4。空字符串表示使用全部网卡。应在启动前设置。
+  void SetInterface(const std::string &ipv4);
+  // 启动工作线程。已经启动时直接返回。
+  void Start();
+  // 停止工作线程并关闭套接字。
+  void Shutdown();
 
 private:
   // 构造时创建工作线程，线程内等待 group 和 port。
@@ -56,7 +62,7 @@ private:
   void OnSend(const boost::system::error_code &ec);
   // 周期调用 Announce，直到发送端停止。
   void AnnounceLoop();
-  // 组装本机宣告报文并送入发送队列。局域网端口还是 0 时不发送。
+  // 组装本机宣告报文并送入发送队列。客户端 ID 为空时不发送。
   void Announce();
   // 列出本机可用的局域网 IPv4 地址，用于按网卡发出组播。
   std::vector<boost::asio::ip::address_v4> ListLanIpv4() const;
@@ -74,6 +80,7 @@ private:
   std::string broadcast_type_;
   std::string server_name_;
   unsigned short lan_port_ = 0;
+  std::string iface_ipv4_;
   boost::asio::io_context ioc_;
   std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
   boost::asio::ip::udp::socket socket_;

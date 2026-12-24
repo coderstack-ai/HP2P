@@ -1,7 +1,8 @@
 #include "udp_server.h"
 
-#include "mul.h"
 #include "logger.h"
+#include "mul.h"
+#include "wss_client.h"
 
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/udp.hpp>
@@ -115,6 +116,7 @@ void UdpServer::Start() {
   running_ = true;
   worker_ = std::thread([this] { RecvLoop(); });
   Mul::GetInstance().SetLanPort(port_);
+  WssClient::GetInstance().SetLanPort(port_);
   LOG_INFO("udp server listen {}", port_);
 }
 
@@ -130,8 +132,6 @@ void UdpServer::Stop() {
   running_ = false;
   port_ = 0;
 }
-
-unsigned short UdpServer::Port() const { return port_; }
 
 void UdpServer::SendTo(const std::string &ip, unsigned short port,
                        const std::string &bytes) {

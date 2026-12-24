@@ -58,6 +58,9 @@ std::vector<boost::asio::ip::address_v4> MulReceiver::ListLanIpv4() const {
       if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
         continue;
       }
+      if (!iface_ipv4_.empty() && ipv4.to_string() != iface_ipv4_) {
+        continue;
+      }
       addresses.push_back(ipv4);
     }
   }
@@ -81,6 +84,9 @@ std::vector<boost::asio::ip::address_v4> MulReceiver::ListLanIpv4() const {
     if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
       continue;
     }
+    if (!iface_ipv4_.empty() && ipv4.to_string() != iface_ipv4_) {
+      continue;
+    }
     addresses.push_back(ipv4);
   }
   freeifaddrs(interfaces);
@@ -95,10 +101,21 @@ MulReceiver& MulReceiver::GetInstance() {
 }
 
 MulReceiver::MulReceiver() : socket_(ioc_), retry_timer_(ioc_) {
-  worker_ = std::thread([this] { Run(); });
+  Start();
 }
 
 MulReceiver::~MulReceiver() { StopWorker(); }
+
+void MulReceiver::Start() {
+  if (worker_.joinable()) {
+    return;
+  }
+  closing_.store(false);
+  running_.store(false);
+  worker_ = std::thread([this] { Run(); });
+}
+
+void MulReceiver::Shutdown() { StopWorker(); }
 
 void MulReceiver::StopWorker() {
   closing_.store(true);
@@ -146,6 +163,16 @@ void MulReceiver::SetBroadcastType(const std::string& broadcast_type) {
 void MulReceiver::SetServerName(const std::string& server_name) {
   std::lock_guard<std::mutex> lock(mu_);
   server_name_ = server_name;
+}
+
+void MulReceiver::SetInterface(const std::string& ipv4) {
+  std::lock_guard<std::mutex> lock(mu_);
+  iface_ipv4_ = ipv4;
+}
+
+void MulReceiver::ClearUsers() {
+  std::lock_guard<std::mutex> lock(mu_);
+  users_.clear();
 }
 
 void MulReceiver::Run() {
@@ -298,25 +325,35 @@ void MulReceiver::HandlePayload(const std::string& payload, const std::string& i
   if (client_id.empty() || !IsClientId(client_id) || display_name.size() > 127) {
     return;
   }
-  if (!body.contains("lan_port") || !body["lan_port"].is_number_integer()) {
-    return;
-  }
-  const auto port = body["lan_port"].get<std::int64_t>();
-  if (port <= 0 || port > 65535) {
-    return;
+  unsigned short lan_port = 0;
+  if (body.contains("lan_port")) {
+    if (!body["lan_port"].is_number_integer()) {
+      return;
+    }
+    const auto port = body["lan_port"].get<std::int64_t>();
+    if (port < 0 || port > 65535) {
+      return;
+    }
+    lan_port = static_cast<unsigned short>(port);
   }
   std::lock_guard<std::mutex> lock(mu_);
   if (client_id == client_id_ || broadcast_type != broadcast_type_ ||
       server_name != server_name_) {
     return;
   }
+  const auto found = users_.find(client_id);
+  const bool keep_ip = found != users_.end() && !found->second.lan_ipv4.empty() &&
+                       SharesLocalSubnet(found->second.lan_ipv4) &&
+                       !SharesLocalSubnet(ipv4);
   MulClient& user = users_[client_id];
   user.client_id = client_id;
   user.display_name = display_name;
-  user.lan_ipv4 = ipv4;
-  user.lan_port = static_cast<unsigned short>(port);
+  if (!keep_ip) {
+    user.lan_ipv4 = ipv4;
+  }
+  user.lan_port = lan_port;
   user.seen_at_ms = NowMs();
-  LOG_INFO("{} mul {}:{}", ipv4, client_id, user.lan_port);
+  LOG_INFO("{} mul {}:{}", user.lan_ipv4, client_id, user.lan_port);
 }
 
 void MulReceiver::ExpireUsers(std::int64_t now_ms) {
@@ -333,6 +370,29 @@ std::int64_t MulReceiver::NowMs() const {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
       .count();
+}
+
+bool MulReceiver::SameSubnet24(const std::string& left, const std::string& right) const {
+  boost::system::error_code left_ec;
+  boost::system::error_code right_ec;
+  const auto left_addr = boost::asio::ip::make_address_v4(left, left_ec);
+  const auto right_addr = boost::asio::ip::make_address_v4(right, right_ec);
+  if (left_ec || right_ec) {
+    return false;
+  }
+  const auto left_bytes = left_addr.to_bytes();
+  const auto right_bytes = right_addr.to_bytes();
+  return left_bytes[0] == right_bytes[0] && left_bytes[1] == right_bytes[1] &&
+         left_bytes[2] == right_bytes[2];
+}
+
+bool MulReceiver::SharesLocalSubnet(const std::string& ipv4) const {
+  for (const auto& local : ListLanIpv4()) {
+    if (SameSubnet24(ipv4, local.to_string())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool MulReceiver::IsClientId(const std::string& id) const {

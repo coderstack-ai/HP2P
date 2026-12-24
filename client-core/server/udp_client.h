@@ -26,6 +26,10 @@ public:
   UdpClient(const UdpClient &) = delete;
   UdpClient &operator=(const UdpClient &) = delete;
 
+  // 启动工作线程。已经启动时直接返回。
+  void Start();
+  // 停止工作线程并关闭套接字。
+  void Shutdown();
   // 保存服务器主机名或地址。每次设置都会断开并用当前地址重连。
   void SetServerHost(const std::string &host);
   // 保存服务器 UDP 端口。每次设置都会断开并用当前地址重连。

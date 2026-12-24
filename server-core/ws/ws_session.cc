@@ -16,33 +16,18 @@ constexpr std::size_t kMaxIdBytes = 128;
 constexpr auto kLoginTimeout = std::chrono::seconds(5);
 constexpr std::int64_t kMaxClockSkewMs = 5000;
 
-std::int64_t NowMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch())
-      .count();
-}
+std::int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 } // namespace
 
-WsSession::WsSession(tcp::socket &&socket,
-                     std::shared_ptr<ClientRegistry> registry,
-                     int heartbeat_timeout_ms, std::string remote_endpoint,
-                     unsigned short udp_port)
-    : ws_(std::move(socket)), timer_(ws_.get_executor()),
-      registry_(std::move(registry)),
-      remote_endpoint_(std::move(remote_endpoint)),
-      heartbeat_timeout_ms_(heartbeat_timeout_ms), udp_port_(udp_port) {}
+WsSession::WsSession(tcp::socket &&socket, std::shared_ptr<ClientRegistry> registry, int heartbeat_timeout_ms, std::string remote_endpoint, unsigned short udp_port)
+    : ws_(std::move(socket)), timer_(ws_.get_executor()), registry_(std::move(registry)), remote_endpoint_(std::move(remote_endpoint)), heartbeat_timeout_ms_(heartbeat_timeout_ms),
+      udp_port_(udp_port) {}
 
-void WsSession::Run() {
-  net::dispatch(ws_.get_executor(), beast::bind_front_handler(
-                                        &WsSession::OnRun, shared_from_this()));
-}
+void WsSession::Run() { net::dispatch(ws_.get_executor(), beast::bind_front_handler(&WsSession::OnRun, shared_from_this())); }
 
 void WsSession::RequestClose(std::string reason) {
-  net::post(ws_.get_executor(),
-            [self = shared_from_this(), reason = std::move(reason)] {
-              self->BeginClose(reason);
-            });
+  net::post(ws_.get_executor(), [self = shared_from_this(), reason = std::move(reason)] { self->BeginClose(reason); });
 }
 
 void WsSession::OnRun() {
@@ -53,13 +38,9 @@ void WsSession::OnRun() {
   timeout.idle_timeout = websocket::stream_base::none();
   timeout.keep_alive_pings = false;
   ws_.set_option(timeout);
-  ws_.set_option(
-      websocket::stream_base::decorator([](websocket::response_type &response) {
-        response.set(http::field::server, "hybrid-p2p");
-      }));
+  ws_.set_option(websocket::stream_base::decorator([](websocket::response_type &response) { response.set(http::field::server, "hybrid-p2p"); }));
 
-  ws_.async_accept(
-      beast::bind_front_handler(&WsSession::OnAccept, shared_from_this()));
+  ws_.async_accept(beast::bind_front_handler(&WsSession::OnAccept, shared_from_this()));
 }
 
 void WsSession::OnAccept(beast::error_code ec) {
@@ -68,15 +49,11 @@ void WsSession::OnAccept(beast::error_code ec) {
     return;
   }
   timer_.expires_after(kLoginTimeout);
-  timer_.async_wait(
-      beast::bind_front_handler(&WsSession::OnTimer, shared_from_this()));
+  timer_.async_wait(beast::bind_front_handler(&WsSession::OnTimer, shared_from_this()));
   DoRead();
 }
 
-void WsSession::DoRead() {
-  ws_.async_read(buffer_, beast::bind_front_handler(&WsSession::OnRead,
-                                                    shared_from_this()));
-}
+void WsSession::DoRead() { ws_.async_read(buffer_, beast::bind_front_handler(&WsSession::OnRead, shared_from_this())); }
 
 void WsSession::OnRead(beast::error_code ec, std::size_t) {
   if (closing_) {
@@ -139,8 +116,7 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       BeginClose("invalid login");
       return;
     }
-    if (login.client_id().empty() || login.client_id().size() > kMaxIdBytes ||
-        login.display_name().size() > kMaxIdBytes) {
+    if (login.client_id().empty() || login.client_id().size() > kMaxIdBytes || login.display_name().size() > kMaxIdBytes) {
       hybrid::p2p::LoginAck ack;
       ack.set_accepted(false);
       ack.set_message("invalid client id");
@@ -156,12 +132,14 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     info.connected_at_ms = NowMs();
     info.last_seen_ms = info.connected_at_ms;
 
-    const auto token =
-        registry_->Add(info, [weak = weak_from_this()](std::string reason) {
+    const auto token = registry_->Add(
+        info,
+        [weak = weak_from_this()](std::string reason) {
           if (const auto self = weak.lock()) {
             self->RequestClose(std::move(reason));
           }
-        }, [weak = weak_from_this()](std::string message) {
+        },
+        [weak = weak_from_this()](std::string message) {
           if (const auto self = weak.lock()) {
             self->Send(std::move(message));
           }
@@ -200,18 +178,10 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       BeginClose("invalid heartbeat");
       return;
     }
-    const auto ipv4_port =
-        heartbeat.public_port() <= 65535
-            ? static_cast<std::uint16_t>(heartbeat.public_port())
-            : static_cast<std::uint16_t>(0);
-    const auto ipv6_port =
-        heartbeat.ipv6_port() <= 65535
-            ? static_cast<std::uint16_t>(heartbeat.ipv6_port())
-            : static_cast<std::uint16_t>(0);
-    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_ip(),
-                     ipv4_port, heartbeat.ipv6(), ipv6_port);
-    LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_ip(),
-             ipv4_port, heartbeat.ipv6(), ipv6_port);
+    const auto ipv4_port = heartbeat.public_port() <= 65535 ? static_cast<std::uint16_t>(heartbeat.public_port()) : static_cast<std::uint16_t>(0);
+    const auto ipv6_port = heartbeat.ipv6_port() <= 65535 ? static_cast<std::uint16_t>(heartbeat.ipv6_port()) : static_cast<std::uint16_t>(0);
+    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_ip(), ipv4_port, heartbeat.ipv6(), ipv6_port);
+    // LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_ip(), ipv4_port, heartbeat.ipv6(), ipv6_port);
     hybrid::p2p::HeartbeatAck ack;
     ack.set_server_time_ms(NowMs());
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK, ack));
@@ -245,8 +215,7 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
         notify.set_ipv4_port(self.ipv4_port);
         notify.set_ipv6(self.ipv6);
         notify.set_ipv6_port(self.ipv6_port);
-        registry_->Send(query.client_id(),
-                        EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, notify));
+        registry_->Send(query.client_id(), EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, notify));
       }
     }
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, info));
@@ -259,12 +228,11 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
 }
 
 void WsSession::Send(std::string message) {
-  net::post(ws_.get_executor(),
-            [self = shared_from_this(), message = std::move(message)] {
-              if (!self->closing_) {
-                self->Enqueue(std::move(message));
-              }
-            });
+  net::post(ws_.get_executor(), [self = shared_from_this(), message = std::move(message)] {
+    if (!self->closing_) {
+      self->Enqueue(std::move(message));
+    }
+  });
 }
 
 void WsSession::Enqueue(std::string message) {
@@ -277,9 +245,7 @@ void WsSession::Enqueue(std::string message) {
 void WsSession::StartWrite() {
   writing_ = true;
   ws_.binary(true);
-  ws_.async_write(
-      net::buffer(queue_.front()),
-      beast::bind_front_handler(&WsSession::OnWrite, shared_from_this()));
+  ws_.async_write(net::buffer(queue_.front()), beast::bind_front_handler(&WsSession::OnWrite, shared_from_this()));
 }
 
 void WsSession::OnWrite(beast::error_code ec, std::size_t) {
@@ -299,9 +265,7 @@ void WsSession::OnWrite(beast::error_code ec, std::size_t) {
   }
   writing_ = false;
   if (close_after_drain_ && ws_.is_open()) {
-    ws_.async_close(
-        websocket::close_code::normal,
-        beast::bind_front_handler(&WsSession::OnClose, shared_from_this()));
+    ws_.async_close(websocket::close_code::normal, beast::bind_front_handler(&WsSession::OnClose, shared_from_this()));
   }
 }
 
@@ -322,9 +286,7 @@ void WsSession::BeginClose(const std::string &reason) {
     close_after_drain_ = true;
     return;
   }
-  ws_.async_close(
-      websocket::close_code::normal,
-      beast::bind_front_handler(&WsSession::OnClose, shared_from_this()));
+  ws_.async_close(websocket::close_code::normal, beast::bind_front_handler(&WsSession::OnClose, shared_from_this()));
 }
 
 void WsSession::OnClose(beast::error_code ec) {
@@ -338,8 +300,7 @@ void WsSession::ArmTimer() {
     return;
   }
   timer_.expires_after(std::chrono::milliseconds(heartbeat_timeout_ms_));
-  timer_.async_wait(
-      beast::bind_front_handler(&WsSession::OnTimer, shared_from_this()));
+  timer_.async_wait(beast::bind_front_handler(&WsSession::OnTimer, shared_from_this()));
 }
 
 void WsSession::OnTimer(beast::error_code ec) {

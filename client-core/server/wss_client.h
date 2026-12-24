@@ -47,6 +47,10 @@ public:
   WssClient(const WssClient &) = delete;
   WssClient &operator=(const WssClient &) = delete;
 
+  // 启动工作线程。已经启动时直接返回。
+  void Start();
+  // 停止工作线程并断开当前连接。
+  void Shutdown();
   // 保存连接地址和证书名。每次设置都会断开并用新的 host 重连。
   void SetHost(const std::string &connect_host, const std::string &server_name);
   // 保存客户端 ID 和显示名。

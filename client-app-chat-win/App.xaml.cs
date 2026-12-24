@@ -5,6 +5,7 @@ namespace ClientAppChatWin;
 public partial class App : Application
 {
     private static App? _current;
+    private static bool _quitting;
     private Window? _window;
 
     public App()
@@ -32,8 +33,21 @@ public partial class App : Application
         login?.Close();
     }
 
+    public static void QuitIfCurrent(Window window)
+    {
+        if (_current?._window == window)
+        {
+            Quit();
+        }
+    }
+
     public static void Quit()
     {
+        if (_quitting)
+        {
+            return;
+        }
+        _quitting = true;
         try
         {
             ChatCore.Shutdown();

@@ -55,6 +55,9 @@ std::vector<boost::asio::ip::address_v4> MulSender::ListLanIpv4() const {
       if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
         continue;
       }
+      if (!iface_ipv4_.empty() && ipv4.to_string() != iface_ipv4_) {
+        continue;
+      }
       addresses.push_back(ipv4);
     }
   }
@@ -77,6 +80,9 @@ std::vector<boost::asio::ip::address_v4> MulSender::ListLanIpv4() const {
     if (ipv4.is_unspecified() || ipv4.is_loopback() || ipv4.is_multicast()) {
       continue;
     }
+    if (!iface_ipv4_.empty() && ipv4.to_string() != iface_ipv4_) {
+      continue;
+    }
     addresses.push_back(ipv4);
   }
   freeifaddrs(interfaces);
@@ -91,10 +97,21 @@ MulSender &MulSender::GetInstance() {
 }
 
 MulSender::MulSender() : socket_(ioc_) {
-  worker_ = std::thread([this] { Run(); });
+  Start();
 }
 
 MulSender::~MulSender() { StopWorker(); }
+
+void MulSender::Start() {
+  if (worker_.joinable()) {
+    return;
+  }
+  closing_.store(false);
+  running_.store(false);
+  worker_ = std::thread([this] { Run(); });
+}
+
+void MulSender::Shutdown() { StopWorker(); }
 
 void MulSender::StopWorker() {
   closing_.store(true);
@@ -132,19 +149,34 @@ void MulSender::SetGroup(const std::string &group, unsigned short port) {
 }
 
 void MulSender::SetClient(const std::string &client_id, const std::string &client_name) {
-  std::lock_guard<std::mutex> lock(identity_mu_);
-  client_id_ = client_id;
-  display_name_ = client_name;
+  {
+    std::lock_guard<std::mutex> lock(identity_mu_);
+    client_id_ = client_id;
+    display_name_ = client_name;
+  }
+  if (running_.load()) {
+    Announce();
+  }
 }
 
 void MulSender::SetBroadcastType(const std::string &broadcast_type) {
-  std::lock_guard<std::mutex> lock(identity_mu_);
-  broadcast_type_ = broadcast_type;
+  {
+    std::lock_guard<std::mutex> lock(identity_mu_);
+    broadcast_type_ = broadcast_type;
+  }
+  if (running_.load()) {
+    Announce();
+  }
 }
 
 void MulSender::SetServerName(const std::string &server_name) {
-  std::lock_guard<std::mutex> lock(identity_mu_);
-  server_name_ = server_name;
+  {
+    std::lock_guard<std::mutex> lock(identity_mu_);
+    server_name_ = server_name;
+  }
+  if (running_.load()) {
+    Announce();
+  }
 }
 
 void MulSender::Run() {
@@ -204,12 +236,17 @@ void MulSender::Run() {
   ioc_.run();
 }
 
+void MulSender::SetInterface(const std::string &ipv4) {
+  std::lock_guard<std::mutex> lock(identity_mu_);
+  iface_ipv4_ = ipv4;
+}
+
 void MulSender::SetLanPort(unsigned short lan_port) {
   {
     std::lock_guard<std::mutex> lock(identity_mu_);
     lan_port_ = lan_port;
   }
-  if (running_.load() && lan_port != 0) {
+  if (running_.load()) {
     Announce();
   }
 }
@@ -227,7 +264,7 @@ void MulSender::Announce() {
   std::string payload;
   {
     std::lock_guard<std::mutex> lock(identity_mu_);
-    if (client_id_.empty() || lan_port_ == 0) {
+    if (client_id_.empty()) {
       return;
     }
     nlohmann::json body;

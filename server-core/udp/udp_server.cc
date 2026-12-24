@@ -14,18 +14,13 @@ namespace {
 
 constexpr std::int64_t kMaxClockSkewMs = 5000;
 
-void FailStart(const char* what, unsigned short port, const boost::system::error_code& ec) {
+void FailStart(const char *what, unsigned short port, const boost::system::error_code &ec) {
   throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
 }
 
-std::int64_t NowMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch())
-      .count();
-}
+std::int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
-template <typename Message>
-std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message& message) {
+template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) {
   hybrid::udp::Datagram datagram;
   datagram.set_type(type);
   datagram.set_time_ms(NowMs());
@@ -41,7 +36,7 @@ std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message& messag
 
 } // namespace
 
-UdpServer& UdpServer::GetInstance() {
+UdpServer &UdpServer::GetInstance() {
   static UdpServer instance;
   return instance;
 }
@@ -92,12 +87,10 @@ void UdpServer::Start(unsigned short port) {
 }
 
 void UdpServer::DoReceive() {
-  socket_.async_receive_from(
-      boost::asio::buffer(buffer_), remote_,
-      [this](const boost::system::error_code& ec, std::size_t bytes) { OnReceive(ec, bytes); });
+  socket_.async_receive_from(boost::asio::buffer(buffer_), remote_, [this](const boost::system::error_code &ec, std::size_t bytes) { OnReceive(ec, bytes); });
 }
 
-void UdpServer::OnReceive(const boost::system::error_code& ec, std::size_t bytes) {
+void UdpServer::OnReceive(const boost::system::error_code &ec, std::size_t bytes) {
   if (ec) {
     if (ec != boost::asio::error::operation_aborted) {
       LOG_INFO("udp: {}", ec.message());
@@ -112,8 +105,7 @@ void UdpServer::OnReceive(const boost::system::error_code& ec, std::size_t bytes
 
   hybrid::udp::Datagram datagram;
   hybrid::udp::Heartbeat heartbeat;
-  if (!datagram.ParseFromArray(buffer_.data(), static_cast<int>(bytes)) ||
-      datagram.type() != hybrid::udp::DATAGRAM_TYPE_HEARTBEAT ||
+  if (!datagram.ParseFromArray(buffer_.data(), static_cast<int>(bytes)) || datagram.type() != hybrid::udp::DATAGRAM_TYPE_HEARTBEAT ||
       !heartbeat.ParseFromString(datagram.payload())) {
     DoReceive();
     return;
@@ -129,7 +121,7 @@ void UdpServer::OnReceive(const boost::system::error_code& ec, std::size_t bytes
 
   const auto mapped_ip = remote_.address().to_string();
   const auto mapped_port = remote_.port();
-  LOG_INFO("{} heartbeat", mapped_ip + ":" + std::to_string(mapped_port));
+  // LOG_INFO("{} heartbeat", mapped_ip + ":" + std::to_string(mapped_port));
 
   hybrid::udp::HeartbeatAck ack;
   ack.set_server_time_ms(now);

@@ -47,9 +47,17 @@ public:
   void SetBroadcastType(const std::string &broadcast_type);
   // 保存服务器名。
   void SetServerName(const std::string &server_name);
+  // 指定接收加入组播的网卡 IPv4。空字符串表示加入全部网卡。应在启动前设置。
+  void SetInterface(const std::string &ipv4);
+  // 清空已发现的局域网用户。
+  void ClearUsers();
 
   // 清掉超时用户后，返回当前局域网用户列表。
   std::vector<MulClient> GetUsers();
+  // 启动工作线程。已经启动时直接返回。
+  void Start();
+  // 停止工作线程并关闭套接字。
+  void Shutdown();
 
 private:
   // 构造时创建工作线程，线程内等待 group 和 port。
@@ -67,7 +75,7 @@ private:
   void OnReceive(const boost::system::error_code &ec, std::size_t bytes);
   // 接收出错后等待一小段时间再重新接收，避免忙等。
   void RetryReceive();
-  // 解析一条组播报文。只收下同类型、同服务器、带合法局域网端口的其他用户。
+  // 解析一条组播报文。只收下同类型、同服务器的其他用户。局域网端口可以缺省或为 0。
   void HandlePayload(const std::string &payload, const std::string &ipv4);
   // 删除超过存活时间仍未再出现的用户。
   void ExpireUsers(std::int64_t now_ms);
@@ -75,6 +83,10 @@ private:
   std::int64_t NowMs() const;
   // 判断字符串是否为 6 到 12 位数字客户端 ID。
   bool IsClientId(const std::string &id) const;
+  // 判断两个 IPv4 是否落在同一个 /24 网段。
+  bool SameSubnet24(const std::string &left, const std::string &right) const;
+  // 判断该 IPv4 是否与本机某个局域网地址同网段。
+  bool SharesLocalSubnet(const std::string &ipv4) const;
   // 列出本机可用的局域网 IPv4 地址，用于按网卡加入组播。
   std::vector<boost::asio::ip::address_v4> ListLanIpv4() const;
 
@@ -85,6 +97,7 @@ private:
   std::string client_id_;
   std::string broadcast_type_;
   std::string server_name_;
+  std::string iface_ipv4_;
   std::condition_variable ready_cv_;
 
   boost::asio::io_context ioc_;

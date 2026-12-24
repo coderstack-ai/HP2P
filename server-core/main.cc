@@ -41,7 +41,7 @@ void OnSignal(int) { g_stop.store(true); }
 #endif
 
 void PrintUsage() {
-  std::cout << "用法: server-app-chat [--ws-port 端口] [--udp-port 端口]\n"
+  std::cout << "用法: server-core [--ws-port 端口] [--udp-port 端口]\n"
             << "默认: --ws-port 9110 --udp-port 9111\n";
 }
 

@@ -14,6 +14,16 @@ public sealed class ChatLanUser
 {
     public required string ClientId { get; init; }
     public required string DisplayName { get; init; }
+    public required string LanIpv4 { get; init; }
+    public int LanPort { get; init; }
+}
+
+public sealed class ChatLanAdapter
+{
+    public required string Name { get; init; }
+    public required string Ipv4 { get; init; }
+
+    public string Title => string.IsNullOrEmpty(Name) ? Ipv4 : Name + "  " + Ipv4;
 }
 
 public sealed class ChatConversation
@@ -56,7 +66,8 @@ public sealed class ChatServer
 public static class ChatCore
 {
     private const int FriendStride = 16 + 128 + 128;
-    private const int LanUserStride = 16 + 128;
+    private const int LanUserStride = 16 + 128 + 64 + 2;
+    private const int LanAdapterStride = 128 + 64;
     private const int ConversationStride = 8 + 32 + 128 + 256 + 8;
     private const int ServerStride = 256 + 256;
     private const int UsernameStride = 16;
@@ -285,6 +296,8 @@ public static class ChatCore
                 {
                     ClientId = Decode(buffer, offset, 16),
                     DisplayName = Decode(buffer, offset + 16, 128),
+                    LanIpv4 = Decode(buffer, offset + 144, 64),
+                    LanPort = BitConverter.ToUInt16(buffer, offset + 208),
                 });
             }
             return result;
@@ -292,6 +305,53 @@ public static class ChatCore
         finally
         {
             handle.Free();
+        }
+    }
+
+    public static IReadOnlyList<ChatLanAdapter> GetLanAdapters()
+    {
+        if (Native.ChatCoreGetLanAdapters(IntPtr.Zero, 0, out var total) != 0)
+        {
+            throw new InvalidOperationException(LastError());
+        }
+        if (total <= 0)
+        {
+            return Array.Empty<ChatLanAdapter>();
+        }
+
+        var buffer = new byte[LanAdapterStride * total];
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try
+        {
+            var allocated = total;
+            if (Native.ChatCoreGetLanAdapters(handle.AddrOfPinnedObject(), allocated, out total) != 0)
+            {
+                throw new InvalidOperationException(LastError());
+            }
+            var count = Math.Min(total, allocated);
+            var result = new List<ChatLanAdapter>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var offset = i * LanAdapterStride;
+                result.Add(new ChatLanAdapter
+                {
+                    Name = Decode(buffer, offset, 128),
+                    Ipv4 = Decode(buffer, offset + 128, 64),
+                });
+            }
+            return result;
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    public static void SetLanAdapter(string ipv4)
+    {
+        if (Native.ChatCoreSetLanAdapter(ipv4) != 0)
+        {
+            throw new InvalidOperationException(LastError());
         }
     }
 
@@ -561,6 +621,13 @@ public static class ChatCore
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreGetLanUsers(IntPtr items, int capacity, out int total);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreGetLanAdapters(IntPtr items, int capacity, out int total);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreSetLanAdapter(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string ipv4);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreGetSessions(IntPtr items, int capacity, out int total);
