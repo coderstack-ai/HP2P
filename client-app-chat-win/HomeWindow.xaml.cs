@@ -1,10 +1,13 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -26,6 +29,7 @@ public sealed partial class HomeWindow : Window
     private readonly ObservableCollection<SessionItem> _sessions = new();
     private readonly ObservableCollection<MessageItem> _messages = new();
     private readonly List<SessionItem> _allSessions = new();
+    private readonly ChatSessionBook _sessionBook = new();
     private bool _restoring;
     private HomeNav _nav = HomeNav.Chats;
     private bool _dragging;
@@ -47,9 +51,12 @@ public sealed partial class HomeWindow : Window
     private bool _fillingGroupFriends;
     private TrayIcon? _trayIcon;
     private DispatcherTimer? _chatTimer;
-    private int _loadedMessageCount;
-    private long _loadedLastSentMs;
-    private int _loadedLastStatus;
+    private string? _shownSessionId;
+    private long _shownLastShownMs;
+    private DateTime _messageUserScrollAt = DateTime.MinValue;
+    private bool _messageProgrammaticScroll;
+    private ScrollViewer? _messageViewer;
+    private int _messageScrollRequest;
 
     public HomeWindow(string account)
     {
@@ -65,6 +72,8 @@ public sealed partial class HomeWindow : Window
         SessionList.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSessionListPointerReleased), true);
         SessionList.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSessionListPointerCanceled), true);
         SessionList.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnSessionListPointerCaptureLost), true);
+        MessageList.PointerWheelChanged += OnMessageListUserScroll;
+        MessageList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnMessageListPointerPressed), true);
         ExtendsContentIntoTitleBar = false;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -312,6 +321,8 @@ public sealed partial class HomeWindow : Window
         VideoButton.IsEnabled = false;
         FileButton.IsEnabled = false;
         StopChatTimer();
+        _shownSessionId = null;
+        _shownLastShownMs = 0;
         ChatPane.Visibility = Visibility.Collapsed;
         LanProfilePane.Visibility = Visibility.Collapsed;
         ContactProfilePane.Visibility = Visibility.Collapsed;
@@ -935,6 +946,10 @@ public sealed partial class HomeWindow : Window
         {
             return;
         }
+        if (item.SessionId == _selectedSessionId && ChatPane.Visibility == Visibility.Visible)
+        {
+            return;
+        }
         OpenExistingChat(item.SessionId, item.Title);
     }
 
@@ -1106,7 +1121,9 @@ public sealed partial class HomeWindow : Window
             return;
         }
         var sessionId = _selectedSessionId;
-        await SendAndRefreshAsync(sessionId, () => ChatCore.SendFile(sessionId, path));
+        var name = Path.GetFileName(path);
+        await SendOutgoingAsync(sessionId, path, MediaPreview(name),
+            () => ChatCore.SendFile(sessionId, path), true);
     }
 
     private async Task SendChatBytesAsync(byte[] bytes)
@@ -1116,7 +1133,8 @@ public sealed partial class HomeWindow : Window
             return;
         }
         var sessionId = _selectedSessionId;
-        await SendAndRefreshAsync(sessionId, () => ChatCore.SendBytes(sessionId, bytes));
+        await SendOutgoingAsync(sessionId, "", "[图片]",
+            () => ChatCore.SendBytes(sessionId, bytes), true);
     }
 
     private static bool IsImageFile(string name)
@@ -1143,12 +1161,26 @@ public sealed partial class HomeWindow : Window
         }
         var sessionId = _selectedSessionId;
         InputBox.Text = "";
-        await SendAndRefreshAsync(sessionId, () => ChatCore.SendMessage(sessionId, body));
+        await SendOutgoingAsync(sessionId, body, body,
+            () => ChatCore.SendMessage(sessionId, body), false);
     }
 
-    private async Task SendAndRefreshAsync(string sessionId, Action send)
+    private async Task SendOutgoingAsync(string sessionId, string body, string preview,
+        Action send, bool mergeAfterSend)
     {
-        var task = Task.Run(() =>
+        var session = EnsureSessionData(sessionId, ChatTitle.Text);
+        EnsureHistoryLoaded(session);
+        var record = session.Add(_account, body, NowMs(), 0, "");
+        session.Preview = preview;
+        session.UpdatedAtMs = record.SentAtMs;
+        if (_selectedSessionId == sessionId && ChatPane.Visibility == Visibility.Visible)
+        {
+            _messageUserScrollAt = DateTime.MinValue;
+            AppendVisibleMessage(session, record);
+        }
+        TouchSessionList(session);
+        var failed = false;
+        await Task.Run(() =>
         {
             try
             {
@@ -1156,15 +1188,15 @@ public sealed partial class HomeWindow : Window
             }
             catch (Exception)
             {
+                failed = true;
             }
         });
-        while (!task.IsCompleted)
+        record.Status = failed ? 2 : 1;
+        record.View?.ApplyStatus(record.Status, record.Via, true);
+        if (mergeAfterSend)
         {
-            LoadMessages(sessionId);
-            await Task.WhenAny(task, Task.Delay(80));
+            MergeHistoryFromDb(session);
         }
-        LoadMessages(sessionId);
-        RefreshLists();
     }
 
     private void RefreshLists()
@@ -1208,32 +1240,72 @@ public sealed partial class HomeWindow : Window
         {
             foreach (var conversation in ChatCore.GetSessions())
             {
+                var sessionId = conversation.SessionId.ToString();
                 var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
+                var session = EnsureSessionData(sessionId, conversation.Title);
+                session.Title = conversation.Title;
+                session.Preview = preview;
+                session.UpdatedAtMs = conversation.UpdatedAtMs;
                 _allSessions.Add(new SessionItem(
-                    conversation.SessionId.ToString(),
+                    sessionId,
                     conversation.Title,
                     preview,
                     FormatListTime(conversation.UpdatedAtMs)));
             }
         }
         ApplyFilter();
-        if (_nav == HomeNav.Chats && !string.IsNullOrEmpty(_selectedSessionId))
-        {
-            try
-            {
-                LoadMessages(_selectedSessionId);
-            }
-            catch (Exception)
-            {
-                ShowPlaceholderPane();
-            }
-        }
     }
 
-    private void ApplyFilter()
+    private void UpdateChatSessions()
+    {
+        if (_nav != HomeNav.Chats)
+        {
+            return;
+        }
+        var next = new List<SessionItem>();
+        foreach (var conversation in ChatCore.GetSessions())
+        {
+            var sessionId = conversation.SessionId.ToString();
+            var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
+            var timeText = FormatListTime(conversation.UpdatedAtMs);
+            var session = EnsureSessionData(sessionId, conversation.Title);
+            session.Title = conversation.Title;
+            if (!string.IsNullOrEmpty(conversation.LastMessage))
+            {
+                session.Preview = preview;
+            }
+            if (conversation.UpdatedAtMs > 0)
+            {
+                session.UpdatedAtMs = conversation.UpdatedAtMs;
+            }
+            SessionItem? existing = null;
+            foreach (var item in _allSessions)
+            {
+                if (item.SessionId == sessionId)
+                {
+                    existing = item;
+                    break;
+                }
+            }
+            if (existing is null)
+            {
+                existing = new SessionItem(sessionId, conversation.Title, preview, timeText);
+            }
+            else
+            {
+                existing.Update(conversation.Title, preview, timeText);
+            }
+            next.Add(existing);
+        }
+        _allSessions.Clear();
+        _allSessions.AddRange(next);
+        SyncVisibleSessions();
+    }
+
+    private void SyncVisibleSessions()
     {
         var query = (SearchBox.Text ?? "").Trim();
-        _sessions.Clear();
+        var visible = new List<SessionItem>();
         foreach (var item in _allSessions)
         {
             if (query.Length == 0 ||
@@ -1241,28 +1313,61 @@ public sealed partial class HomeWindow : Window
                 item.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Preview.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
-                _sessions.Add(item);
+                visible.Add(item);
             }
         }
-        var selectedId = _nav switch
+        for (var i = _sessions.Count - 1; i >= 0; --i)
         {
-            HomeNav.Lan => _lanSessionId,
-            HomeNav.Contacts => _contactSessionId,
-            HomeNav.Groups => _groupId,
-            HomeNav.Chats => _selectedSessionId,
-            _ => null,
-        };
-        if (!string.IsNullOrEmpty(selectedId))
-        {
-            foreach (var item in _sessions)
+            if (!visible.Contains(_sessions[i]))
             {
-                if (item.SessionId == selectedId)
+                _sessions.RemoveAt(i);
+            }
+        }
+        for (var i = 0; i < visible.Count; ++i)
+        {
+            if (i < _sessions.Count && ReferenceEquals(_sessions[i], visible[i]))
+            {
+                continue;
+            }
+            var current = _sessions.IndexOf(visible[i]);
+            if (current >= 0)
+            {
+                _sessions.Move(current, i);
+            }
+            else
+            {
+                _sessions.Insert(i, visible[i]);
+            }
+        }
+        while (_sessions.Count > visible.Count)
+        {
+            _sessions.RemoveAt(_sessions.Count - 1);
+        }
+        if (string.IsNullOrEmpty(_selectedSessionId))
+        {
+            return;
+        }
+        if (SessionList.SelectedItem is SessionItem selected &&
+            selected.SessionId == _selectedSessionId)
+        {
+            return;
+        }
+        foreach (var item in _sessions)
+        {
+            if (item.SessionId == _selectedSessionId)
+            {
+                if (!ReferenceEquals(SessionList.SelectedItem, item))
                 {
                     SessionList.SelectedItem = item;
-                    break;
                 }
+                break;
             }
         }
+    }
+
+    private void ApplyFilter()
+    {
+        SyncVisibleSessions();
     }
 
     private void OpenChat(string obj, string title)
@@ -1280,48 +1385,393 @@ public sealed partial class HomeWindow : Window
         ImageButton.IsEnabled = true;
         VideoButton.IsEnabled = true;
         FileButton.IsEnabled = true;
-        _loadedMessageCount = -1;
-        LoadMessages(sessionId);
+        if (_shownSessionId != sessionId || _messages.Count == 0)
+        {
+            ShowSessionHistory(sessionId);
+        }
+        else
+        {
+            ScrollMessagesToEnd();
+        }
         StartChatTimer();
     }
 
-    private void LoadMessages(string sessionId)
+    private ChatSessionData EnsureSessionData(string sessionId, string title)
     {
-        var messages = ChatCore.GetMessages(sessionId);
-        var lastSentMs = messages.Count == 0 ? 0 : messages[^1].SentAtMs;
-        var lastStatus = messages.Count == 0 ? 0 : messages[^1].Status;
-        if (messages.Count == _loadedMessageCount && lastSentMs == _loadedLastSentMs &&
-            lastStatus == _loadedLastStatus && _messages.Count == messages.Count)
+        if (_sessionBook.Sessions.TryGetValue(sessionId, out var session))
+        {
+            if (!string.IsNullOrEmpty(title))
+            {
+                session.Title = title;
+            }
+            return session;
+        }
+        session = new ChatSessionData(sessionId, title);
+        _sessionBook.Sessions[sessionId] = session;
+        return session;
+    }
+
+    private void EnsureHistoryLoaded(ChatSessionData session)
+    {
+        if (session.HistoryLoaded)
         {
             return;
         }
-        _loadedMessageCount = messages.Count;
-        _loadedLastSentMs = lastSentMs;
-        _loadedLastStatus = lastStatus;
-        _messages.Clear();
-        long lastShownMs = 0;
-        foreach (var message in messages)
+        foreach (var message in ChatCore.GetMessages(session.SessionId))
         {
-            var showTime = lastShownMs == 0 || message.SentAtMs - lastShownMs >= 5 * 60 * 1000;
-            if (showTime)
+            session.Add(message.SenderId, message.Body, message.SentAtMs, message.Status, message.Via);
+        }
+        session.HistoryLoaded = true;
+        if (session.History.Count > 0)
+        {
+            var last = session.History.Values.Last();
+            session.Preview = PreviewText(last.Body);
+            session.UpdatedAtMs = last.SentAtMs;
+        }
+    }
+
+    private void ShowSessionHistory(string sessionId)
+    {
+        var session = EnsureSessionData(sessionId, ChatTitle.Text);
+        EnsureHistoryLoaded(session);
+        if (_shownSessionId == sessionId)
+        {
+            foreach (var record in session.History.Values)
             {
-                lastShownMs = message.SentAtMs;
+                if (record.View is null || !_messages.Contains(record.View))
+                {
+                    AppendVisibleMessage(session, record, false);
+                }
             }
-            var mine = message.SenderId == _account;
-            _messages.Add(new MessageItem(
-                message.Body,
-                FirstChar(mine ? _displayName : ChatTitle.Text),
-                FirstChar(_displayName),
-                FormatChatTime(message.SentAtMs),
-                mine,
-                showTime,
-                message.Status,
-                message.Via));
+            _messageUserScrollAt = DateTime.MinValue;
+            ScrollMessagesToEnd();
+            return;
+        }
+        _messages.Clear();
+        _shownSessionId = sessionId;
+        _shownLastShownMs = 0;
+        _messageUserScrollAt = DateTime.MinValue;
+        foreach (var record in session.History.Values)
+        {
+            record.View = null;
+            AppendVisibleMessage(session, record, false);
+        }
+        ScrollMessagesToEnd();
+    }
+
+    private void AppendVisibleMessage(ChatSessionData session, ChatHistoryRecord record,
+        bool scroll = true)
+    {
+        var showTime = _shownLastShownMs == 0 ||
+                       record.SentAtMs - _shownLastShownMs >= 5 * 60 * 1000;
+        if (showTime)
+        {
+            _shownLastShownMs = record.SentAtMs;
+        }
+        var mine = record.SenderId == _account;
+        record.View = new MessageItem(
+            record.Body,
+            FirstChar(mine ? _displayName : session.Title),
+            FirstChar(_displayName),
+            FormatChatTime(record.SentAtMs),
+            mine,
+            showTime,
+            record.Status,
+            record.Via);
+        _messages.Add(record.View);
+        if (scroll)
+        {
+            ScrollMessagesToEnd();
+        }
+    }
+
+    private void ScrollMessagesToEnd()
+    {
+        if (_messages.Count == 0)
+        {
+            return;
+        }
+        var request = ++_messageScrollRequest;
+        var waits = 0;
+        void Step()
+        {
+            if (request != _messageScrollRequest)
+            {
+                return;
+            }
+            MessageList.UpdateLayout();
+            var ready = MessageList.ContainerFromIndex(_messages.Count - 1) is FrameworkElement element &&
+                        element.ActualHeight > 1;
+            waits++;
+            if (!ready && waits < 8)
+            {
+                DispatcherQueue.TryEnqueue(Step);
+                return;
+            }
+            _messageProgrammaticScroll = true;
+            ApplyMessageScrollToEnd();
+            _messageProgrammaticScroll = false;
+        }
+        DispatcherQueue.TryEnqueue(Step);
+    }
+
+    private void ApplyMessageScrollToEnd()
+    {
+        EnsureMessageScrollHook();
+        MessageList.UpdateLayout();
+        var viewer = _messageViewer ?? FindScrollViewer(MessageList);
+        if (viewer is not null)
+        {
+            viewer.ChangeView(null, viewer.ScrollableHeight, null, true);
+            return;
         }
         if (_messages.Count > 0)
         {
             MessageList.ScrollIntoView(_messages[^1]);
         }
+    }
+
+    private void EnsureMessageScrollHook()
+    {
+        if (_messageViewer is not null)
+        {
+            return;
+        }
+        _messageViewer = FindScrollViewer(MessageList);
+        if (_messageViewer is null)
+        {
+            return;
+        }
+        _messageViewer.ViewChanged += OnMessageViewerChanged;
+    }
+
+    private void OnMessageListUserScroll(object sender, PointerRoutedEventArgs e) =>
+        MarkMessageUserScroll();
+
+    private void OnMessageListPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (IsScrollBarSource(e.OriginalSource as DependencyObject))
+        {
+            MarkMessageUserScroll();
+        }
+    }
+
+    private void OnMessageViewerChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_messageProgrammaticScroll)
+        {
+            return;
+        }
+        MarkMessageUserScroll();
+    }
+
+    private void MarkMessageUserScroll()
+    {
+        _messageUserScrollAt = DateTime.UtcNow;
+    }
+
+    private bool MessageScrollIdle()
+    {
+        return (DateTime.UtcNow - _messageUserScrollAt).TotalSeconds >= 3;
+    }
+
+    private static bool IsScrollBarSource(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is ScrollBar)
+            {
+                return true;
+            }
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private bool MergeHistoryFromDb(ChatSessionData session)
+    {
+        EnsureHistoryLoaded(session);
+        var records = session.History.Values.ToList();
+        var used = new bool[records.Count];
+        var changed = false;
+        foreach (var message in ChatCore.GetMessages(session.SessionId))
+        {
+            var matchIndex = -1;
+            for (var i = 0; i < records.Count; ++i)
+            {
+                if (used[i] || records[i].SenderId != message.SenderId)
+                {
+                    continue;
+                }
+                var sameBody = records[i].Body == message.Body;
+                var localMedia = string.IsNullOrEmpty(records[i].Body) ||
+                                 (!records[i].Body.StartsWith('{') && message.Body.StartsWith('{'));
+                if (sameBody || (localMedia && records[i].SenderId == _account))
+                {
+                    matchIndex = i;
+                    break;
+                }
+            }
+            if (matchIndex >= 0)
+            {
+                used[matchIndex] = true;
+                var match = records[matchIndex];
+                match.Status = message.Status;
+                match.Via = message.Via;
+                match.View?.ApplyStatus(match.Status, match.Via, match.SenderId == _account);
+                if (match.Body != message.Body)
+                {
+                    match.Body = message.Body;
+                    session.Preview = PreviewText(message.Body);
+                    if (_shownSessionId == session.SessionId)
+                    {
+                        ReplaceVisibleMessage(session, match);
+                    }
+                    changed = true;
+                }
+                continue;
+            }
+            var added = session.Add(message.SenderId, message.Body, message.SentAtMs,
+                message.Status, message.Via);
+            session.Preview = PreviewText(message.Body);
+            session.UpdatedAtMs = message.SentAtMs;
+            if (_shownSessionId == session.SessionId && ChatPane.Visibility == Visibility.Visible)
+            {
+                AppendVisibleMessage(session, added, MessageScrollIdle());
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void ReplaceVisibleMessage(ChatSessionData session, ChatHistoryRecord record)
+    {
+        if (record.View is null)
+        {
+            return;
+        }
+        var index = _messages.IndexOf(record.View);
+        if (index < 0)
+        {
+            return;
+        }
+        var mine = record.SenderId == _account;
+        record.View = new MessageItem(
+            record.Body,
+            FirstChar(mine ? _displayName : session.Title),
+            FirstChar(_displayName),
+            FormatChatTime(record.SentAtMs),
+            mine,
+            record.View.TimeVisibility == Visibility.Visible,
+            record.Status,
+            record.Via);
+        _messages[index] = record.View;
+    }
+
+    private void TouchSessionList(ChatSessionData session)
+    {
+        if (_nav != HomeNav.Chats)
+        {
+            return;
+        }
+        SessionItem? item = null;
+        foreach (var current in _allSessions)
+        {
+            if (current.SessionId == session.SessionId)
+            {
+                item = current;
+                break;
+            }
+        }
+        if (item is null)
+        {
+            item = new SessionItem(session.SessionId, session.Title,
+                string.IsNullOrEmpty(session.Preview) ? "暂无消息" : session.Preview,
+                FormatListTime(session.UpdatedAtMs));
+            _allSessions.Insert(0, item);
+        }
+        else
+        {
+            item.Update(session.Title,
+                string.IsNullOrEmpty(session.Preview) ? "暂无消息" : session.Preview,
+                FormatListTime(session.UpdatedAtMs));
+            var allIndex = _allSessions.IndexOf(item);
+            if (allIndex > 0)
+            {
+                _allSessions.RemoveAt(allIndex);
+                _allSessions.Insert(0, item);
+            }
+        }
+        SyncVisibleSessions();
+    }
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private static string PreviewText(string body)
+    {
+        if (string.IsNullOrEmpty(body))
+        {
+            return "暂无消息";
+        }
+        if (body[0] != '{')
+        {
+            return body;
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            var kind = root.TryGetProperty("kind", out var kindValue) ? kindValue.GetString() ?? "" : "";
+            var name = root.TryGetProperty("name", out var nameValue) ? nameValue.GetString() ?? "" : "";
+            return MediaPreview(kind, name);
+        }
+        catch (Exception)
+        {
+            return body;
+        }
+    }
+
+    private static string MediaPreview(string name) => MediaPreview(FileKind(name), name);
+
+    private static string MediaPreview(string kind, string name)
+    {
+        if (kind == "image")
+        {
+            return "[图片] " + name;
+        }
+        if (kind == "video")
+        {
+            return "[视频] " + name;
+        }
+        if (kind == "audio")
+        {
+            return "[音频] " + name;
+        }
+        return "[文件] " + name;
+    }
+
+    private static string FileKind(string name)
+    {
+        var ext = Path.GetExtension(name);
+        if (ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "image";
+        }
+        if (ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".wmv", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".mov", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".avi", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".webm", StringComparison.OrdinalIgnoreCase))
+        {
+            return "video";
+        }
+        return "file";
     }
 
     private void StartChatTimer()
@@ -1337,9 +1787,6 @@ public sealed partial class HomeWindow : Window
     private void StopChatTimer()
     {
         _chatTimer?.Stop();
-        _loadedMessageCount = 0;
-        _loadedLastSentMs = 0;
-        _loadedLastStatus = 0;
     }
 
     private void OnChatTimerTick(object? sender, object e)
@@ -1350,11 +1797,10 @@ public sealed partial class HomeWindow : Window
         }
         try
         {
-            var before = _loadedMessageCount;
-            LoadMessages(_selectedSessionId);
-            if (_loadedMessageCount != before)
+            var session = EnsureSessionData(_selectedSessionId, ChatTitle.Text);
+            if (MergeHistoryFromDb(session))
             {
-                RefreshLists();
+                TouchSessionList(session);
             }
         }
         catch (Exception)
@@ -1391,7 +1837,9 @@ public sealed partial class HomeWindow : Window
                 return;
             }
             var sessionId = _selectedSessionId;
-            await SendAndRefreshAsync(sessionId, () => ChatCore.SendFile(sessionId, file.Path));
+            var name = Path.GetFileName(file.Path);
+            await SendOutgoingAsync(sessionId, file.Path, MediaPreview(name),
+                () => ChatCore.SendFile(sessionId, file.Path), true);
         }
         catch (Exception)
         {
@@ -1534,7 +1982,97 @@ public sealed partial class HomeWindow : Window
         Settings,
     }
 
-    public sealed class SessionItem
+    private sealed class ChatSessionBook
+    {
+        public Dictionary<string, ChatSessionData> Sessions { get; } = new();
+    }
+
+    private sealed class ChatSessionData
+    {
+        public ChatSessionData(string sessionId, string title)
+        {
+            SessionId = sessionId;
+            Title = title;
+            Preview = "";
+        }
+
+        public string SessionId { get; }
+        public string Title { get; set; }
+        public string Preview { get; set; }
+        public long UpdatedAtMs { get; set; }
+        public bool HistoryLoaded { get; set; }
+        public int NextSeq { get; set; }
+        public SortedDictionary<HistoryKey, ChatHistoryRecord> History { get; } =
+            new(HistoryKeyComparer.Instance);
+
+        public ChatHistoryRecord Add(string senderId, string body, long sentAtMs, int status, string via)
+        {
+            foreach (var pair in History)
+            {
+                if (pair.Value.SenderId == senderId && pair.Value.Body == body &&
+                    pair.Value.SentAtMs == sentAtMs)
+                {
+                    return pair.Value;
+                }
+            }
+            var record = new ChatHistoryRecord
+            {
+                SenderId = senderId,
+                Body = body,
+                SentAtMs = sentAtMs,
+                Status = status,
+                Via = via,
+            };
+            History[new HistoryKey(sentAtMs, senderId, NextSeq++)] = record;
+            return record;
+        }
+    }
+
+    private readonly struct HistoryKey
+    {
+        public HistoryKey(long sentAtMs, string senderId, int seq)
+        {
+            SentAtMs = sentAtMs;
+            SenderId = senderId;
+            Seq = seq;
+        }
+
+        public long SentAtMs { get; }
+        public string SenderId { get; }
+        public int Seq { get; }
+    }
+
+    private sealed class HistoryKeyComparer : IComparer<HistoryKey>
+    {
+        public static readonly HistoryKeyComparer Instance = new();
+
+        public int Compare(HistoryKey x, HistoryKey y)
+        {
+            var time = x.SentAtMs.CompareTo(y.SentAtMs);
+            if (time != 0)
+            {
+                return time;
+            }
+            var sender = string.CompareOrdinal(x.SenderId, y.SenderId);
+            if (sender != 0)
+            {
+                return sender;
+            }
+            return x.Seq.CompareTo(y.Seq);
+        }
+    }
+
+    private sealed class ChatHistoryRecord
+    {
+        public string SenderId { get; set; } = "";
+        public string Body { get; set; } = "";
+        public long SentAtMs { get; set; }
+        public int Status { get; set; }
+        public string Via { get; set; } = "";
+        public MessageItem? View { get; set; }
+    }
+
+    public sealed class SessionItem : INotifyPropertyChanged
     {
         public SessionItem(string sessionId, string title, string preview, string timeText, string lanIpv4 = "", int lanPort = 0)
         {
@@ -1547,17 +2085,43 @@ public sealed partial class HomeWindow : Window
             LanPort = lanPort;
         }
 
+        public event PropertyChangedEventHandler? PropertyChanged;
+
         public string SessionId { get; }
-        public string Title { get; }
-        public string Preview { get; }
-        public string TimeText { get; }
-        public string Avatar { get; }
+        public string Title { get; private set; }
+        public string Preview { get; private set; }
+        public string TimeText { get; private set; }
+        public string Avatar { get; private set; }
         public string LanIpv4 { get; }
         public int LanPort { get; }
         public string EndpointText => string.IsNullOrEmpty(LanIpv4) ? "" : LanIpv4 + ":" + LanPort;
+
+        public void Update(string title, string preview, string timeText)
+        {
+            if (Title != title)
+            {
+                Title = title;
+                Avatar = FirstChar(title);
+                OnPropertyChanged(nameof(Title));
+                OnPropertyChanged(nameof(Avatar));
+            }
+            if (Preview != preview)
+            {
+                Preview = preview;
+                OnPropertyChanged(nameof(Preview));
+            }
+            if (TimeText != timeText)
+            {
+                TimeText = timeText;
+                OnPropertyChanged(nameof(TimeText));
+            }
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
-    public sealed class MessageItem
+    public sealed class MessageItem : INotifyPropertyChanged
     {
         public MessageItem(string body, string avatar, string mineAvatar, string timeText, bool mine, bool showTime, int status, string via)
         {
@@ -1582,6 +2146,39 @@ public sealed partial class HomeWindow : Window
             FilePath = "";
             ApplyMedia(body);
         }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void ApplyStatus(int status, string via, bool mine)
+        {
+            var sending = mine && status == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var failed = mine && status == 2 ? Visibility.Visible : Visibility.Collapsed;
+            var viaText = mine && status == 1 ? via : "";
+            var viaVisibility = string.IsNullOrEmpty(viaText) ? Visibility.Collapsed : Visibility.Visible;
+            if (SendingVisibility != sending)
+            {
+                SendingVisibility = sending;
+                OnPropertyChanged(nameof(SendingVisibility));
+            }
+            if (FailedVisibility != failed)
+            {
+                FailedVisibility = failed;
+                OnPropertyChanged(nameof(FailedVisibility));
+            }
+            if (ViaText != viaText)
+            {
+                ViaText = viaText;
+                OnPropertyChanged(nameof(ViaText));
+            }
+            if (ViaVisibility != viaVisibility)
+            {
+                ViaVisibility = viaVisibility;
+                OnPropertyChanged(nameof(ViaVisibility));
+            }
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
         private void ApplyMedia(string body)
         {
@@ -1637,10 +2234,10 @@ public sealed partial class HomeWindow : Window
         public Visibility TimeVisibility { get; }
         public Visibility PeerVisibility { get; }
         public Visibility MineVisibility { get; }
-        public Visibility SendingVisibility { get; }
-        public Visibility FailedVisibility { get; }
-        public string ViaText { get; }
-        public Visibility ViaVisibility { get; }
+        public Visibility SendingVisibility { get; private set; }
+        public Visibility FailedVisibility { get; private set; }
+        public string ViaText { get; private set; }
+        public Visibility ViaVisibility { get; private set; }
         public HorizontalAlignment PeerAlignment { get; }
         public HorizontalAlignment MineAlignment { get; }
         public Visibility TextVisibility { get; private set; }
