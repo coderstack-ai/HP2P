@@ -6,7 +6,9 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <thread>
+#include <unordered_set>
 
 // 监听 UDP。收到心跳后，把该客户端的公网地址回给它。
 class UdpServer {
@@ -32,6 +34,7 @@ private:
   boost::asio::ip::udp::endpoint remote_;
   std::array<char, 2048> buffer_{};
   std::thread worker_;
+  std::unordered_set<std::string> peers_;
   bool running_ = false;
   unsigned short port_ = 0;
 };

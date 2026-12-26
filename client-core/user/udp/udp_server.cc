@@ -2,6 +2,7 @@
 
 #include "logger.h"
 #include "mul.h"
+#include "udp_client.h"
 #include "wss_client.h"
 
 #include <boost/asio/ip/address.hpp>
@@ -117,8 +118,11 @@ void UdpServer::Start() {
   worker_ = std::thread([this] { RecvLoop(); });
   Mul::GetInstance().SetLanPort(port_);
   WssClient::GetInstance().SetLanPort(port_);
+  UdpClient::GetInstance().SetLanPort(port_);
   LOG_INFO("udp server listen {}", port_);
 }
+
+unsigned short UdpServer::Port() const { return port_; }
 
 void UdpServer::Stop() {
   closing_ = true;
@@ -194,8 +198,22 @@ void UdpServer::RecvLoop() {
     boost::asio::ip::address_v6::bytes_type raw{};
     std::memcpy(raw.data(), &remote.sin6_addr, raw.size());
     const auto address = boost::asio::ip::address_v6(raw, remote.sin6_scope_id);
-    const std::string ip = AddressString(address);
-    const unsigned short port = ntohs(remote.sin6_port);
-    Dispatch(ip, port, std::string(buffer.data(), static_cast<std::size_t>(n)));
+    std::string ip = AddressString(address);
+    unsigned short port = ntohs(remote.sin6_port);
+    std::string bytes(buffer.data(), static_cast<std::size_t>(n));
+    if ((ip == "127.0.0.1" || ip == "::1") && bytes.size() >= 7 &&
+        bytes.compare(0, 4, "HP2F") == 0) {
+      const auto relay_port = static_cast<unsigned short>(
+          (static_cast<unsigned char>(bytes[4]) << 8) |
+          static_cast<unsigned char>(bytes[5]));
+      const auto ip_len = static_cast<unsigned char>(bytes[6]);
+      if (relay_port != 0 && ip_len > 0 &&
+          bytes.size() >= static_cast<std::size_t>(7 + ip_len)) {
+        ip = bytes.substr(7, ip_len);
+        port = relay_port;
+        bytes.erase(0, 7 + ip_len);
+      }
+    }
+    Dispatch(ip, port, bytes);
   }
 }

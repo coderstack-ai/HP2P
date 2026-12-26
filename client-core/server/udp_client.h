@@ -39,6 +39,8 @@ public:
   void SetLanPort(unsigned short port);
   // 向指定地址发送 UDP 报文。打洞和公网 QUIC 都走这条已映射的套接字。
   void SendTo(const std::string &ip, unsigned short port, const std::string &bytes);
+  // 本机 UDP 套接字绑定端口。尚未打开时返回 0。
+  unsigned short LocalPort() const;
   // 设置非服务器报文回调。handler 可以为空。
   void SetHandler(std::function<void(const std::string &ip, unsigned short port,
                                      const std::string &bytes)>
@@ -62,7 +64,8 @@ private:
   void OnResolve(std::uint64_t id, const boost::system::error_code &ec, boost::asio::ip::udp::resolver::results_type results);
   void OpenSocket();
   void OpenLanChannel();
-  void ForwardToLan(const std::string &bytes);
+  void ForwardToLan(const std::string &ip, unsigned short port,
+                    const std::string &bytes);
   void DoReceive();
   void OnReceive(const boost::system::error_code &ec, std::size_t bytes);
   void SendHeartbeat();
@@ -90,6 +93,7 @@ private:
   std::string remote_;
   unsigned short server_port_ = 0;
   unsigned short lan_port_ = 0;
+  unsigned short local_port_ = 0;
   boost::asio::ip::udp::endpoint server_;
   mutable std::mutex server_mu_;
   std::mutex handler_mu_;

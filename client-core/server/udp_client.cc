@@ -80,6 +80,10 @@ void UdpClient::StopWorker() {
   if (socket_.is_open()) {
     socket_.close(ec);
   }
+  {
+    std::lock_guard<std::mutex> lock(server_mu_);
+    local_port_ = 0;
+  }
   if (lan_socket_.is_open()) {
     lan_socket_.close(ec);
   }
@@ -184,6 +188,11 @@ void UdpClient::SetServerPort(unsigned short port) {
   }
 }
 
+unsigned short UdpClient::LocalPort() const {
+  std::lock_guard<std::mutex> lock(server_mu_);
+  return local_port_;
+}
+
 void UdpClient::SendTo(const std::string &ip, unsigned short port,
                        const std::string &bytes) {
   if (ip.empty() || port == 0 || bytes.empty()) {
@@ -197,6 +206,7 @@ void UdpClient::SendTo(const std::string &ip, unsigned short port,
     boost::system::error_code address_ec;
     const auto address = boost::asio::ip::make_address(ip, address_ec);
     if (address_ec) {
+      LOG_INFO("udp send to {}:{} invalid address", ip, port);
       return;
     }
     boost::system::error_code send_ec;
@@ -247,6 +257,16 @@ void UdpClient::OpenSocket() {
   if (ec) {
     socket_.close(ec);
     Fail(ec.message());
+    return;
+  }
+  boost::system::error_code local_ec;
+  const auto local = socket_.local_endpoint(local_ec);
+  if (!local_ec) {
+    {
+      std::lock_guard<std::mutex> lock(server_mu_);
+      local_port_ = local.port();
+    }
+    LOG_INFO("udp local {}:{}", EndpointIp(local), local.port());
   }
 }
 
@@ -272,18 +292,47 @@ void UdpClient::OpenLanChannel() {
   if (ec) {
     LOG_INFO("udp lan connect: {}", ec.message());
     lan_socket_.close(ec);
-  }
-}
-
-void UdpClient::ForwardToLan(const std::string &bytes) {
-  if (bytes.empty() || !lan_socket_.is_open()) {
     return;
   }
-  boost::system::error_code ec;
-  lan_socket_.send(boost::asio::buffer(bytes), 0, ec);
-  if (ec) {
-    LOG_INFO("udp lan forward: {}", ec.message());
+  LOG_INFO("udp lan forward to 127.0.0.1:{}", lan_port);
+}
+
+void UdpClient::ForwardToLan(const std::string &ip, unsigned short port,
+                             const std::string &bytes) {
+  if (ip.empty() || port == 0 || bytes.empty()) {
+    return;
   }
+  if (!lan_socket_.is_open()) {
+    OpenLanChannel();
+  }
+  if (!lan_socket_.is_open()) {
+    LOG_INFO("udp lan forward skipped {}:{} lan socket closed", ip, port);
+    return;
+  }
+  if (ip.size() > 255) {
+    return;
+  }
+  std::string packet;
+  packet.reserve(7 + ip.size() + bytes.size());
+  packet.append("HP2F", 4);
+  packet.push_back(static_cast<char>((port >> 8) & 0xff));
+  packet.push_back(static_cast<char>(port & 0xff));
+  packet.push_back(static_cast<char>(ip.size()));
+  packet.append(ip);
+  packet.append(bytes);
+  boost::system::error_code ec;
+  lan_socket_.send(boost::asio::buffer(packet), 0, ec);
+  if (ec) {
+    LOG_INFO("udp lan forward {}:{} {}", ip, port, ec.message());
+    return;
+  }
+  unsigned short lan_port = 0;
+  {
+    std::lock_guard<std::mutex> lock(server_mu_);
+    lan_port = lan_port_;
+  }
+  LOG_INFO("udp lan forward {}:{} -> 127.0.0.1:{} bytes={}", ip, port, lan_port,
+           bytes.size());
 }
 
 void UdpClient::DoReceive() {
@@ -310,17 +359,8 @@ void UdpClient::OnReceive(const boost::system::error_code &ec, std::size_t bytes
   if (IsServer(ip, port)) {
     OnServerPacket(packet);
   } else {
-    std::function<void(const std::string &, unsigned short, const std::string &)>
-        handler;
-    {
-      std::lock_guard<std::mutex> lock(handler_mu_);
-      handler = handler_;
-    }
-    if (handler) {
-      handler(ip, port, packet);
-    } else {
-      ForwardToLan(packet);
-    }
+    LOG_INFO("udp recv {}:{} bytes={}", ip, port, bytes);
+    ForwardToLan(ip, port, packet);
   }
   DoReceive();
 }

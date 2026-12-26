@@ -18,6 +18,7 @@ public:
   // 在 10000 到 20000 之间随机绑定端口。被占用时继续随机。已经启动时直接返回。
   void Start();
   void Stop();
+  unsigned short Port() const;
 
   void SendTo(const std::string &ip, unsigned short port, const std::string &bytes);
   void SetHandler(std::function<void(const std::string &ip, unsigned short port,

@@ -121,7 +121,10 @@ void UdpServer::OnReceive(const boost::system::error_code &ec, std::size_t bytes
 
   const auto mapped_ip = remote_.address().to_string();
   const auto mapped_port = remote_.port();
-  // LOG_INFO("{} heartbeat", mapped_ip + ":" + std::to_string(mapped_port));
+  const auto peer = mapped_ip + ":" + std::to_string(mapped_port);
+  if (peers_.insert(peer).second) {
+    LOG_INFO("udp connect {}:{}", mapped_ip, mapped_port);
+  }
 
   hybrid::udp::HeartbeatAck ack;
   ack.set_server_time_ms(now);
