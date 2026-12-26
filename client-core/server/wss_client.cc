@@ -206,6 +206,7 @@ void WssClient::StopWorker() {
   logged_in_.store(false);
   running_.store(false);
   ready_cv_.notify_all();
+  peer_cv_.notify_all();
   work_.reset();
   ioc_.stop();
   beast::error_code ec;
@@ -222,14 +223,49 @@ void WssClient::StopWorker() {
 }
 
 void WssClient::SetPublicAddress(const std::string& ip, unsigned short port) {
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(public_mu_);
+    changed = public_ip_ != ip || public_port_ != port;
+    public_ip_ = ip;
+    public_port_ = port;
+  }
+  if (changed) {
+    ReportAddress();
+  }
+}
+
+bool WssClient::GetPublicAddress(std::string *ip, unsigned short *port) const {
   std::lock_guard<std::mutex> lock(public_mu_);
-  public_ip_ = ip;
-  public_port_ = port;
+  if (public_ip_.empty() || public_port_ == 0) {
+    return false;
+  }
+  if (ip != nullptr) {
+    *ip = public_ip_;
+  }
+  if (port != nullptr) {
+    *port = public_port_;
+  }
+  return true;
+}
+
+void WssClient::ReportAddress() {
+  if (stopping_.load() || !logged_in_.load()) {
+    return;
+  }
+  net::post(ioc_, [this] { SendHeartbeat(); });
 }
 
 void WssClient::SetLanPort(unsigned short port) {
-  std::lock_guard<std::mutex> lock(ipv6_mu_);
-  lan_port_ = port;
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(ipv6_mu_);
+    changed = lan_port_ != port;
+    lan_port_ = port;
+  }
+  if (changed) {
+    ReportAddress();
+  }
 }
 
 bool WssClient::IsLoggedIn() const { return logged_in_.load(); }
@@ -237,6 +273,78 @@ bool WssClient::IsLoggedIn() const { return logged_in_.load(); }
 std::string WssClient::GetLoginError() const {
   std::lock_guard<std::mutex> lock(login_error_mu_);
   return login_error_;
+}
+
+void WssClient::SetPunchHandler(std::function<void(const PeerInfo &info)> handler) {
+  std::lock_guard<std::mutex> lock(peer_mu_);
+  punch_handler_ = std::move(handler);
+}
+
+void WssClient::RequestPunch(const std::string &client_id) {
+  if (client_id.empty() || !logged_in_.load() || stopping_.load()) {
+    return;
+  }
+  net::post(ioc_, [this, client_id] {
+    if (closing_.load() || !logged_in_.load()) {
+      return;
+    }
+    hybrid::p2p::PunchRequest request;
+    request.set_client_id(client_id);
+    const auto bytes =
+        EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PUNCH_REQUEST, request);
+    if (bytes.empty()) {
+      return;
+    }
+    LOG_INFO("punch request {}", client_id);
+    Enqueue(bytes);
+  });
+}
+
+bool WssClient::QueryPeer(const std::string &client_id, PeerInfo *info) {
+  if (info == nullptr || client_id.empty() || !logged_in_.load() ||
+      stopping_.load()) {
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(peer_mu_);
+    peer_query_id_ = client_id;
+    peer_info_ = PeerInfo{};
+    peer_waiting_ = true;
+    peer_ready_ = false;
+  }
+  net::post(ioc_, [this, client_id] {
+    if (closing_.load() || !logged_in_.load()) {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      peer_waiting_ = false;
+      peer_ready_ = true;
+      peer_cv_.notify_all();
+      return;
+    }
+    hybrid::p2p::PeerQuery query;
+    query.set_client_id(client_id);
+    const auto bytes =
+        EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_QUERY, query);
+    if (bytes.empty()) {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      peer_waiting_ = false;
+      peer_ready_ = true;
+      peer_cv_.notify_all();
+      return;
+    }
+    LOG_INFO("peer query {}", client_id);
+    Enqueue(bytes);
+  });
+  std::unique_lock<std::mutex> lock(peer_mu_);
+  const bool ready = peer_cv_.wait_for(lock, std::chrono::seconds(3), [this] {
+    return peer_ready_ || stopping_.load() || !logged_in_.load();
+  });
+  peer_waiting_ = false;
+  if (!ready || !peer_ready_ || peer_info_.client_id != client_id) {
+    LOG_ERROR("peer query timeout {}", client_id);
+    return false;
+  }
+  *info = peer_info_;
+  return true;
 }
 
 void WssClient::Fail(const std::string &reason) {
@@ -249,6 +357,7 @@ void WssClient::Fail(const std::string &reason) {
     logged_in_.store(false);
     writing_ = false;
     queue_.clear();
+    peer_cv_.notify_all();
     {
       std::lock_guard<std::mutex> lock(login_error_mu_);
       login_error_ = reason.empty() ? "connection closed" : reason;
@@ -570,6 +679,56 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
     if (!incoming.ParseFromString(envelope.payload()) || incoming.client_id().empty()) {
       Fail("invalid peer info");
       return;
+    }
+    PeerInfo info;
+    info.client_id = incoming.client_id();
+    info.online = incoming.online();
+    info.ipv4 = incoming.ipv4();
+    info.ipv4_port = incoming.ipv4_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.ipv4_port())
+                         : 0;
+    info.ipv6 = incoming.ipv6();
+    info.ipv6_port = incoming.ipv6_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.ipv6_port())
+                         : 0;
+    LOG_INFO("peer info {} online={} {}:{} [{}]:{}", info.client_id, info.online,
+             info.ipv4, info.ipv4_port, info.ipv6, info.ipv6_port);
+    {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      if (peer_waiting_ && peer_query_id_ == info.client_id) {
+        peer_info_ = info;
+        peer_ready_ = true;
+        peer_waiting_ = false;
+        peer_cv_.notify_all();
+      }
+    }
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_PUNCH_NOTIFY: {
+    if (!logged_in_.load()) {
+      Fail("login required");
+      return;
+    }
+    hybrid::p2p::PunchNotify incoming;
+    if (!incoming.ParseFromString(envelope.payload()) || incoming.client_id().empty()) {
+      Fail("invalid punch notify");
+      return;
+    }
+    PeerInfo info;
+    info.client_id = incoming.client_id();
+    info.online = true;
+    info.ipv4 = incoming.ipv4();
+    info.ipv4_port = incoming.ipv4_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.ipv4_port())
+                         : 0;
+    LOG_INFO("punch notify {} {}:{}", info.client_id, info.ipv4, info.ipv4_port);
+    std::function<void(const PeerInfo &)> handler;
+    {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      handler = punch_handler_;
+    }
+    if (handler) {
+      handler(info);
     }
     return;
   }

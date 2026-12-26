@@ -58,13 +58,23 @@ public:
 
   // UDP 心跳应答里的公网地址。
   void SetPublicAddress(const std::string &ip, unsigned short port);
-  // 本机局域网监听端口，心跳里作为 IPv6 端口上报。
+  // 读取已经拿到的公网地址。还没有时返回 false。
+  bool GetPublicAddress(std::string *ip, unsigned short *port) const;
+  // 立刻向服务器上报当前地址，让对端查询能拿到最新公网端口。
+  void ReportAddress();
+  // 本机局域网监听端口。心跳始终上报这个端口；存在 IPv6 时它就是 IPv6 端口。
   void SetLanPort(unsigned short port);
 
   // 返回登陆状态
   bool IsLoggedIn() const;
   // 返回最近一次登陆或连接失败原因。
   std::string GetLoginError() const;
+  // 向服务器查询对端是否在线及其地址。查到结果返回 true，info 里 online 表示是否在线。
+  bool QueryPeer(const std::string &client_id, PeerInfo *info);
+  // 向服务器发起打洞请求。服务器会通知对端用本机公网地址回打。
+  void RequestPunch(const std::string &client_id);
+  // 服务器通知本机向对端打洞时回调。handler 可以为空。
+  void SetPunchHandler(std::function<void(const PeerInfo &info)> handler);
 
 private:
   // 构造时创建工作线程，线程内等待 connect_host 和 server_name。
@@ -124,10 +134,17 @@ private:
   unsigned short port_ = 443;
   unsigned short public_port_ = 0;
   unsigned short lan_port_ = 0;
-  std::mutex public_mu_;
+  mutable std::mutex public_mu_;
   std::mutex ipv6_mu_;
   mutable std::mutex login_error_mu_;
   std::string login_error_;
+  std::mutex peer_mu_;
+  std::condition_variable peer_cv_;
+  std::string peer_query_id_;
+  PeerInfo peer_info_;
+  bool peer_waiting_ = false;
+  bool peer_ready_ = false;
+  std::function<void(const PeerInfo &info)> punch_handler_;
 
   std::atomic<bool> running_{false};
   std::atomic<bool> closing_{false};

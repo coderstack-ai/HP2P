@@ -52,6 +52,11 @@ private:
     std::uint64_t flushed_bytes = 0;
     bool header_done = false;
     std::string kind;
+    bool media_started = false;
+    std::string media_kind;
+    std::string media_name;
+    std::uint32_t media_total = 0;
+    std::size_t media_payload_at = 0;
   };
 
   bool StartClient(const std::string &account_id, const std::string &ip,
@@ -108,6 +113,11 @@ public:
                                           const std::string &name,
                                           const std::string &bytes)>
                            handler);
+  void SetMediaProgressHandler(
+      std::function<void(const std::string &account_id, const std::string &kind,
+                         const std::string &name, std::uint32_t received,
+                         std::uint32_t total)>
+          handler);
   void SetStreamHandler(
       std::function<void(const std::string &account_id, int kind,
                          const std::uint8_t *data, std::uint32_t size)>
@@ -119,11 +129,16 @@ public:
   void DeliverMessage(const std::string &payload);
   void DeliverMedia(const std::string &account_id, const std::string &kind,
                     const std::string &name, const std::string &bytes);
+  void DeliverMediaProgress(const std::string &account_id, const std::string &kind,
+                            const std::string &name, std::uint32_t received,
+                            std::uint32_t total);
   void DeliverStream(const std::string &account_id, int kind,
                      const std::uint8_t *data, std::uint32_t size);
 
   void OnDatagram(const std::string &ip, unsigned short port,
                   const std::string &bytes);
+  void OnWanDatagram(const std::string &ip, unsigned short port,
+                     const std::string &bytes);
 
 private:
   QuicEngine();

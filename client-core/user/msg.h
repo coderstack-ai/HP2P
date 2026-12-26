@@ -36,6 +36,11 @@ public:
                                           const std::string &name,
                                           const std::string &bytes)>
                            handler);
+  void SetMediaProgressHandler(
+      std::function<void(const std::string &account_id, const std::string &kind,
+                         const std::string &name, std::uint32_t received,
+                         std::uint32_t total)>
+          handler);
   // 设置实时流接收回调。kind 为 1 音频、2 视频。handler 可以为空。
   void SetStreamHandler(
       std::function<void(const std::string &account_id, int kind,
@@ -56,13 +61,19 @@ private:
   ~Msg() = default;
 
   std::shared_ptr<QuicConn> FindQuic(const std::string &account_id);
-  bool EnsureQuic(const std::string &account_id, std::string *via);
+  std::shared_ptr<QuicConn> FindPunchConn(const std::string &ip,
+                                          unsigned short port);
+  void OnWanPacket(const std::string &ip, unsigned short port,
+                   const std::string &bytes);
+  bool EnsureQuic(const std::string &account_id, std::string *via,
+                  std::string *error);
   bool ConnectQuic(const std::string &account_id, const std::string &ip,
                    unsigned short port, bool ipv6, const std::string &via,
                    bool punch);
   bool FindLan(const std::string &account_id, std::string *ipv4,
                unsigned short *port);
   void Punch(const PeerInfo &info);
+  void PunchBack(const PeerInfo &info);
   bool PunchAndWait(const PeerInfo &info);
   void OnQuicAccepted(std::shared_ptr<QuicConn> conn);
   void PumpQuic();

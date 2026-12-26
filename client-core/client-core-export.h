@@ -15,6 +15,9 @@ typedef void (*ClientCoreBusinessFn)(const uint8_t *data, uint32_t size, void *u
 /* 收到图片、视频、音频或文件。kind 为 image、video、audio 或 file。data 只在回调期间有效。 */
 typedef void (*ClientCoreMediaFn)(const char *account_id, const char *kind, const char *name, const uint8_t *data, uint32_t size, void *user);
 
+/* 媒体开始接收和接收过程中的进度。received 和 total 的单位是字节。 */
+typedef void (*ClientCoreMediaProgressFn)(const char *account_id, const char *kind, const char *name, uint32_t received, uint32_t total, void *user);
+
 /* 收到实时流。kind 为 1 音频、2 视频。data 只在回调期间有效。 */
 typedef void (*ClientCoreStreamFn)(const char *account_id, int kind, const uint8_t *data, uint32_t size, void *user);
 
@@ -31,6 +34,9 @@ CLIENT_CORE_API int ClientCoreSend(const char *account_id, const uint8_t *data, 
 
 /* 设置媒体接收回调。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreSetMediaHandler(ClientCoreMediaFn fn, void *user);
+
+/* 设置媒体接收进度回调。成功返回 0。 */
+CLIENT_CORE_API int ClientCoreSetMediaProgressHandler(ClientCoreMediaProgressFn fn, void *user);
 
 /* 通过 QUIC 独立流发送图片、视频、音频或文件。多个文件可以同时传输。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreSendMedia(const char *account_id, const char *kind, const char *name, const uint8_t *data, uint32_t size, char *via, int via_capacity);

@@ -59,8 +59,8 @@ void ClientRegistry::Touch(const std::string& client_id, std::uint64_t token, st
     found->second.info.ipv4 = ipv4;
     found->second.info.ipv4_port = ipv4_port;
   }
-  if (!ipv6.empty()) {
-    found->second.info.ipv6 = ipv6;
+  found->second.info.ipv6 = ipv6;
+  if (ipv6_port != 0) {
     found->second.info.ipv6_port = ipv6_port;
   }
 }

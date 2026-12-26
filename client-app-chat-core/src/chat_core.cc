@@ -158,6 +158,27 @@ void ChatCore::MediaCallback(const char *account_id, const char *kind, const cha
   GetInstance().OnMedia(account_id, kind, name, data, size);
 }
 
+void ChatCore::MediaProgressCallback(const char *account_id, const char *kind, const char *name, std::uint32_t received, std::uint32_t total, void *) {
+  GetInstance().OnMediaProgress(account_id, kind, name, received, total);
+}
+
+std::string ChatCore::MediaKey(const std::string &sender, const std::string &kind, const std::string &name) const {
+  return sender + "\n" + kind + "\n" + name;
+}
+
+std::string ChatCore::MediaBody(const std::string &kind, const std::string &name, const std::string &path, int progress, bool receiving) const {
+  nlohmann::json media;
+  media["kind"] = kind;
+  media["name"] = name;
+  media["progress"] = progress;
+  if (receiving) {
+    media["receiving"] = true;
+  } else if (!path.empty()) {
+    media["path"] = path;
+  }
+  return media.dump();
+}
+
 void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
   if (size > 0 && data == nullptr) {
     return;
@@ -242,6 +263,65 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
   }
 }
 
+void ChatCore::OnMediaProgress(const char *account_id, const char *kind, const char *name, std::uint32_t received, std::uint32_t total) {
+  if (account_id == nullptr || kind == nullptr || name == nullptr || total == 0) {
+    return;
+  }
+  const std::string sender = account_id;
+  const std::string media_kind = kind;
+  const std::string filename = SafeFileName(name);
+  if (!IsClientId(sender.c_str()) || filename.empty()) {
+    return;
+  }
+  if (media_kind != "image" && media_kind != "video" && media_kind != "audio" && media_kind != "file") {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_ || !AccountDb::GetInstance().IsOpen() || sender == client_id_) {
+    return;
+  }
+  int percent = static_cast<int>((static_cast<std::uint64_t>(received) * 100) / total);
+  if (percent > 100) {
+    percent = 100;
+  }
+  const std::string key = MediaKey(sender, media_kind, filename);
+  const std::int64_t now = NowMs();
+  auto found = incoming_media_.find(key);
+  if (found != incoming_media_.end()) {
+    if (percent == found->second.last_percent) {
+      return;
+    }
+    if (percent < 100 && now - found->second.last_update_ms < 1000) {
+      return;
+    }
+  }
+  std::string block_stranger;
+  std::string error;
+  if (AccountDb::GetInstance().GetSetting("block_stranger_message", block_stranger, error) && block_stranger == "1") {
+    bool is_friend = false;
+    if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) || !is_friend) {
+      return;
+    }
+  }
+  if (found == incoming_media_.end()) {
+    std::int64_t message_id = 0;
+    const std::string body = MediaBody(media_kind, filename, "", percent, true);
+    if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, body, error, &message_id)) {
+      LOG_ERROR("save receiving message failed: {}", error);
+      return;
+    }
+    incoming_media_[key] = IncomingMedia{message_id, now, percent};
+    return;
+  }
+  const std::string body = MediaBody(media_kind, filename, "", percent, true);
+  if (!AccountDb::GetInstance().UpdateMessageBody(found->second.message_id, body, error)) {
+    LOG_ERROR("update receiving message failed: {}", error);
+    return;
+  }
+  found->second.last_update_ms = now;
+  found->second.last_percent = percent;
+}
+
 void ChatCore::OnMedia(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size) {
   if (account_id == nullptr || kind == nullptr || name == nullptr || (size > 0 && data == nullptr)) {
     return;
@@ -273,11 +353,17 @@ void ChatCore::OnMedia(const char *account_id, const char *kind, const char *nam
     LOG_ERROR("save media failed: {}", error);
     return;
   }
-  nlohmann::json media;
-  media["kind"] = media_kind;
-  media["name"] = filename;
-  media["path"] = path;
-  if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, media.dump(), error)) {
+  const std::string body = MediaBody(media_kind, filename, path, 100, false);
+  const std::string key = MediaKey(sender, media_kind, filename);
+  auto found = incoming_media_.find(key);
+  if (found != incoming_media_.end()) {
+    if (!AccountDb::GetInstance().UpdateMessageBody(found->second.message_id, body, error)) {
+      LOG_ERROR("save message failed: {}", error);
+    }
+    incoming_media_.erase(found);
+    return;
+  }
+  if (!AccountDb::GetInstance().AddReceivedMessage(sender, sender, body, error)) {
     LOG_ERROR("save message failed: {}", error);
   }
 }
@@ -364,6 +450,7 @@ int ChatCore::Deinit() {
   display_name_.clear();
   account_dir_.clear();
   db_dir_.clear();
+  incoming_media_.clear();
   if (result == 0) {
     ClearError();
   }
@@ -454,6 +541,7 @@ int ChatCore::Login(const char *connect_host, const char *server_name, const cha
     return Fail("登录失败");
   }
   ClientCoreSetMediaHandler(MediaCallback, nullptr);
+  ClientCoreSetMediaProgressHandler(MediaProgressCallback, nullptr);
   if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name, NowMs(), error)) {
     AccountDb::GetInstance().Close();
     account_dir_.clear();
@@ -789,7 +877,11 @@ int ChatCore::GetSessions(ChatConversation *items, int capacity, int *total) {
         if (!media.contains("kind") || !media.contains("name")) {
           continue;
         }
-        CopyField(items[i].last_message, sizeof(items[i].last_message), MediaPreview(media["kind"].get<std::string>(), media["name"].get<std::string>()));
+        std::string preview = MediaPreview(media["kind"].get<std::string>(), media["name"].get<std::string>());
+        if (media.contains("receiving") && media["receiving"].get<bool>() && media.contains("progress")) {
+          preview += " " + std::to_string(media["progress"].get<int>()) + "%";
+        }
+        CopyField(items[i].last_message, sizeof(items[i].last_message), preview);
       } catch (const std::exception &) {
       }
     }

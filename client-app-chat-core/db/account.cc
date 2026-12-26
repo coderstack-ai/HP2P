@@ -409,7 +409,7 @@ bool AccountDb::AddMessage(const std::string &session_id,
 bool AccountDb::AddReceivedMessage(const std::string &obj,
                                    const std::string &sender_id,
                                    const std::string &body,
-                                   std::string &error) {
+                                   std::string &error, std::int64_t *id) {
   std::lock_guard<std::mutex> lock(mu_);
   if (db_ == nullptr) {
     error = "数据库未打开";
@@ -418,7 +418,27 @@ bool AccountDb::AddReceivedMessage(const std::string &obj,
   if (!EnsureSessionLocked(obj, nullptr, error)) {
     return false;
   }
-  return InsertMessage(obj, sender_id, body, 1, nullptr, error);
+  return InsertMessage(obj, sender_id, body, 1, id, error);
+}
+
+bool AccountDb::UpdateMessageBody(std::int64_t id, const std::string &body,
+                                  std::string &error) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (db_ == nullptr) {
+    error = "数据库未打开";
+    return false;
+  }
+  Statement statement(nullptr);
+  if (!Prepare("UPDATE message SET body = ? WHERE id = ?", statement, error)) {
+    return false;
+  }
+  sqlite3_bind_text(statement.Get(), 1, body.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int64(statement.Get(), 2, id);
+  if (sqlite3_step(statement.Get()) != SQLITE_DONE) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  return true;
 }
 
 bool AccountDb::InsertMessage(const std::string &obj,

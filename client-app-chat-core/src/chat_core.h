@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 
 class ChatCore {
 public:
@@ -56,6 +57,17 @@ private:
   static void MediaCallback(const char *account_id, const char *kind,
                             const char *name, const std::uint8_t *data,
                             std::uint32_t size, void *user);
+  void OnMediaProgress(const char *account_id, const char *kind,
+                       const char *name, std::uint32_t received,
+                       std::uint32_t total);
+  static void MediaProgressCallback(const char *account_id, const char *kind,
+                                    const char *name, std::uint32_t received,
+                                    std::uint32_t total, void *user);
+  std::string MediaBody(const std::string &kind, const std::string &name,
+                        const std::string &path, int progress,
+                        bool receiving) const;
+  std::string MediaKey(const std::string &sender, const std::string &kind,
+                       const std::string &name) const;
 
   int Fail(const std::string &error);
   void ClearError();
@@ -88,6 +100,12 @@ private:
   int FinishOutgoing(std::int64_t message_id, bool sent, const std::string &via,
                      const std::string &send_error);
 
+  struct IncomingMedia {
+    std::int64_t message_id = 0;
+    std::int64_t last_update_ms = 0;
+    int last_percent = -1;
+  };
+
   std::mutex mu_;
   std::string error_;
   std::string client_id_;
@@ -95,6 +113,7 @@ private:
   std::string db_dir_;
   std::string account_dir_;
   bool logged_in_ = false;
+  std::unordered_map<std::string, IncomingMedia> incoming_media_;
 };
 
 #endif

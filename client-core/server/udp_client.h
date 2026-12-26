@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -36,6 +37,12 @@ public:
   void SetServerPort(unsigned short port);
   // 保存本机局域网 UDP 端口。远程报文到达后转发到 127.0.0.1:lan_port。
   void SetLanPort(unsigned short port);
+  // 向指定地址发送 UDP 报文。打洞和公网 QUIC 都走这条已映射的套接字。
+  void SendTo(const std::string &ip, unsigned short port, const std::string &bytes);
+  // 设置非服务器报文回调。handler 可以为空。
+  void SetHandler(std::function<void(const std::string &ip, unsigned short port,
+                                     const std::string &bytes)>
+                      handler);
 
 private:
   // 构造时创建工作线程，线程内等待 host 和 port。
@@ -75,7 +82,7 @@ private:
   boost::asio::ip::udp::socket lan_socket_;
   boost::asio::ip::udp::endpoint recv_remote_;
   boost::asio::steady_timer timer_;
-  std::array<char, 2048> recv_buffer_{};
+  std::array<char, 65535> recv_buffer_{};
   std::thread worker_;
   std::condition_variable ready_cv_;
 
@@ -85,6 +92,9 @@ private:
   unsigned short lan_port_ = 0;
   boost::asio::ip::udp::endpoint server_;
   mutable std::mutex server_mu_;
+  std::mutex handler_mu_;
+  std::function<void(const std::string &, unsigned short, const std::string &)>
+      handler_;
 
   std::atomic<bool> running_{false};
   std::atomic<bool> closing_{false};

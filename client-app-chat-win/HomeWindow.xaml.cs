@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -1604,9 +1606,10 @@ public sealed partial class HomeWindow : Window
                     continue;
                 }
                 var sameBody = records[i].Body == message.Body;
+                var sameTime = records[i].SentAtMs == message.SentAtMs;
                 var localMedia = string.IsNullOrEmpty(records[i].Body) ||
                                  (!records[i].Body.StartsWith('{') && message.Body.StartsWith('{'));
-                if (sameBody || (localMedia && records[i].SenderId == _account))
+                if (sameBody || sameTime || (localMedia && records[i].SenderId == _account))
                 {
                     matchIndex = i;
                     break;
@@ -1723,7 +1726,15 @@ public sealed partial class HomeWindow : Window
             var root = document.RootElement;
             var kind = root.TryGetProperty("kind", out var kindValue) ? kindValue.GetString() ?? "" : "";
             var name = root.TryGetProperty("name", out var nameValue) ? nameValue.GetString() ?? "" : "";
-            return MediaPreview(kind, name);
+            var preview = MediaPreview(kind, name);
+            if (root.TryGetProperty("receiving", out var receivingValue) &&
+                receivingValue.ValueKind == JsonValueKind.True &&
+                root.TryGetProperty("progress", out var progressValue) &&
+                progressValue.TryGetInt32(out var progress))
+            {
+                preview += " " + progress + "%";
+            }
+            return preview;
         }
         catch (Exception)
         {
@@ -1863,6 +1874,42 @@ public sealed partial class HomeWindow : Window
 
     private void OnFileContextRequested(UIElement sender, ContextRequestedEventArgs e) =>
         OnMediaContextRequested(sender, e);
+
+    private void OnMediaPointerEntered(object sender, PointerRoutedEventArgs e) =>
+        SetMediaHandCursor(sender);
+
+    private void OnMediaPointerMoved(object sender, PointerRoutedEventArgs e) =>
+        SetMediaHandCursor(sender);
+
+    private void OnMediaPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is UIElement element)
+        {
+            SetElementCursor(element, InputSystemCursorShape.Arrow);
+        }
+        SetArrowCursor();
+    }
+
+    private static void SetMediaHandCursor(object sender)
+    {
+        if (sender is UIElement element)
+        {
+            SetElementCursor(element, InputSystemCursorShape.Hand);
+        }
+        const int handCursor = 32649;
+        var cursor = LoadCursor(IntPtr.Zero, handCursor);
+        if (cursor != IntPtr.Zero)
+        {
+            SetCursor(cursor);
+        }
+    }
+
+    private static void SetElementCursor(UIElement element, InputSystemCursorShape shape)
+    {
+        var property = typeof(UIElement).GetProperty("ProtectedCursor",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        property?.SetValue(element, InputSystemCursor.Create(shape));
+    }
 
     private static void OnMediaDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -2191,14 +2238,27 @@ public sealed partial class HomeWindow : Window
                 using var document = JsonDocument.Parse(body);
                 var root = document.RootElement;
                 if (!root.TryGetProperty("kind", out var kindValue) ||
-                    !root.TryGetProperty("path", out var pathValue) ||
                     !root.TryGetProperty("name", out var nameValue))
                 {
                     return;
                 }
                 var kind = kindValue.GetString() ?? "";
-                var path = pathValue.GetString() ?? "";
                 var name = nameValue.GetString() ?? "";
+                var receiving = root.TryGetProperty("receiving", out var receivingValue) &&
+                                receivingValue.ValueKind == JsonValueKind.True;
+                var progress = 0;
+                if (root.TryGetProperty("progress", out var progressValue))
+                {
+                    progressValue.TryGetInt32(out progress);
+                }
+                if (receiving || !root.TryGetProperty("path", out var pathValue))
+                {
+                    FileLabel = receiving ? name + "  " + progress + "%" : name;
+                    TextVisibility = Visibility.Collapsed;
+                    FileVisibility = Visibility.Visible;
+                    return;
+                }
+                var path = pathValue.GetString() ?? "";
                 if (string.IsNullOrEmpty(path) || !File.Exists(path))
                 {
                     Body = string.IsNullOrEmpty(name) ? body : name;

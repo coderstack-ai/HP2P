@@ -274,13 +274,19 @@
                                                            Stretch="Uniform" Visibility="{Binding ImageVisibility}"
                                                            Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
                                                            ContextFlyout="{x:Null}"
-                                                           ContextRequested="OnImageContextRequested"/>
+                                                           ContextRequested="OnImageContextRequested"
+                                                           PointerEntered="OnMediaPointerEntered"
+                                                           PointerMoved="OnMediaPointerMoved"
+                                                           PointerExited="OnMediaPointerExited"/>
                                                     <Border Background="Transparent" MinWidth="180" MinHeight="44"
                                                             Visibility="{Binding VideoVisibility}"
                                                             Tag="{Binding FilePath}"
                                                             DoubleTapped="OnVideoDoubleTapped"
                                                             ContextFlyout="{x:Null}"
-                                                            ContextRequested="OnVideoContextRequested">
+                                                            ContextRequested="OnVideoContextRequested"
+                                                            PointerEntered="OnMediaPointerEntered"
+                                                            PointerMoved="OnMediaPointerMoved"
+                                                            PointerExited="OnMediaPointerExited">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto"/>
@@ -298,7 +304,10 @@
                                                             Tag="{Binding FilePath}"
                                                             DoubleTapped="OnFileDoubleTapped"
                                                             ContextFlyout="{x:Null}"
-                                                            ContextRequested="OnFileContextRequested">
+                                                            ContextRequested="OnFileContextRequested"
+                                                            PointerEntered="OnMediaPointerEntered"
+                                                            PointerMoved="OnMediaPointerMoved"
+                                                            PointerExited="OnMediaPointerExited">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto"/>
@@ -340,13 +349,19 @@
                                                            Stretch="Uniform" Visibility="{Binding ImageVisibility}"
                                                            Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
                                                            ContextFlyout="{x:Null}"
-                                                           ContextRequested="OnImageContextRequested"/>
+                                                           ContextRequested="OnImageContextRequested"
+                                                           PointerEntered="OnMediaPointerEntered"
+                                                           PointerMoved="OnMediaPointerMoved"
+                                                           PointerExited="OnMediaPointerExited"/>
                                                     <Border Background="Transparent" MinWidth="180" MinHeight="44"
                                                             Visibility="{Binding VideoVisibility}"
                                                             Tag="{Binding FilePath}"
                                                             DoubleTapped="OnVideoDoubleTapped"
                                                             ContextFlyout="{x:Null}"
-                                                            ContextRequested="OnVideoContextRequested">
+                                                            ContextRequested="OnVideoContextRequested"
+                                                            PointerEntered="OnMediaPointerEntered"
+                                                            PointerMoved="OnMediaPointerMoved"
+                                                            PointerExited="OnMediaPointerExited">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto"/>
@@ -364,7 +379,10 @@
                                                             Tag="{Binding FilePath}"
                                                             DoubleTapped="OnFileDoubleTapped"
                                                             ContextFlyout="{x:Null}"
-                                                            ContextRequested="OnFileContextRequested">
+                                                            ContextRequested="OnFileContextRequested"
+                                                            PointerEntered="OnMediaPointerEntered"
+                                                            PointerMoved="OnMediaPointerMoved"
+                                                            PointerExited="OnMediaPointerExited">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto"/>

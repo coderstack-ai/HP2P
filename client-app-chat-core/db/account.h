@@ -35,7 +35,10 @@ public:
   bool AddMessage(const std::string &session_id, const std::string &body,
                   std::int64_t *id, std::string &error);
   bool AddReceivedMessage(const std::string &obj, const std::string &sender_id,
-                          const std::string &body, std::string &error);
+                          const std::string &body, std::string &error,
+                          std::int64_t *id = nullptr);
+  bool UpdateMessageBody(std::int64_t id, const std::string &body,
+                         std::string &error);
   bool UpdateMessageStatus(std::int64_t id, int status, const std::string &via,
                            std::string &error);
   bool FailSendingMessages(std::string &error);

@@ -206,19 +206,35 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
       info.set_ipv4_port(peer.ipv4_port);
       info.set_ipv6(peer.ipv6);
       info.set_ipv6_port(peer.ipv6_port);
-      ClientInfo self;
-      if (registry_->Find(client_id_, &self)) {
-        hybrid::p2p::PeerInfo notify;
-        notify.set_client_id(client_id_);
-        notify.set_online(true);
-        notify.set_ipv4(self.ipv4);
-        notify.set_ipv4_port(self.ipv4_port);
-        notify.set_ipv6(self.ipv6);
-        notify.set_ipv6_port(self.ipv6_port);
-        registry_->Send(query.client_id(), EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, notify));
-      }
     }
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, info));
+    return;
+  }
+  case hybrid::p2p::MESSAGE_TYPE_PUNCH_REQUEST: {
+    if (!identified_) {
+      BeginClose("login required");
+      return;
+    }
+    hybrid::p2p::PunchRequest request;
+    if (!request.ParseFromString(envelope.payload()) || request.client_id().empty()) {
+      BeginClose("invalid punch request");
+      return;
+    }
+    ClientInfo self;
+    ClientInfo peer;
+    if (!registry_->Find(client_id_, &self) || !self.online) {
+      return;
+    }
+    if (!registry_->Find(request.client_id(), &peer) || !peer.online) {
+      LOG_INFO("{} punch target offline {}", client_id_, request.client_id());
+      return;
+    }
+    hybrid::p2p::PunchNotify notify;
+    notify.set_client_id(client_id_);
+    notify.set_ipv4(self.ipv4);
+    notify.set_ipv4_port(self.ipv4_port);
+    LOG_INFO("{} punch notify {} {}:{}", client_id_, request.client_id(), self.ipv4, self.ipv4_port);
+    registry_->Send(request.client_id(), EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PUNCH_NOTIFY, notify));
     return;
   }
   default:

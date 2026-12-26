@@ -1,6 +1,7 @@
 #include "quic.h"
 
 #include "logger.h"
+#include "udp_client.h"
 
 #include <openssl/bio.h>
 #include <openssl/bioerr.h>
@@ -20,11 +21,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <mutex>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -752,12 +755,16 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
     }
   }
 
-  auto udp = std::make_unique<QuicUdpClient>();
-  try {
-    udp->Start(ipv6 || PeerIsIpv6(ip) ? "::" : "0.0.0.0", 0);
-  } catch (const std::exception &ex) {
-    LOG_ERROR("quic start client udp {}: {}", account_id, ex.what());
-    return false;
+  const bool wan = via == "UDP";
+  std::unique_ptr<QuicUdpClient> udp;
+  if (!wan) {
+    udp = std::make_unique<QuicUdpClient>();
+    try {
+      udp->Start(ipv6 || PeerIsIpv6(ip) ? "::" : "0.0.0.0", 0);
+    } catch (const std::exception &ex) {
+      LOG_ERROR("quic start client udp {}: {}", account_id, ex.what());
+      return false;
+    }
   }
 
   SSL_CTX *ctx = QuicEngine::GetInstance().ClientCtx();
@@ -782,10 +789,17 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
     return false;
   }
   QuicUdpClient *udp_ptr = udp.get();
-  SetPunchSend(bio, [udp_ptr](const std::string &peer_ip, unsigned short peer_port,
-                              const std::string &bytes) {
-    udp_ptr->SendTo(peer_ip, peer_port, bytes);
-  });
+  if (wan) {
+    SetPunchSend(bio, [](const std::string &peer_ip, unsigned short peer_port,
+                         const std::string &bytes) {
+      UdpClient::GetInstance().SendTo(peer_ip, peer_port, bytes);
+    });
+  } else {
+    SetPunchSend(bio, [udp_ptr](const std::string &peer_ip, unsigned short peer_port,
+                                const std::string &bytes) {
+      udp_ptr->SendTo(peer_ip, peer_port, bytes);
+    });
+  }
   BIO_ctrl(bio, BIO_CTRL_DGRAM_SET_PEER, 0, peer);
   BIO_ctrl(bio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, peer);
   SSL_set_bio(ssl, bio, bio);
@@ -818,12 +832,14 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
     peer_port_ = port;
     outbound_ = true;
   }
-  udp_ptr->SetHandler([this](const std::string &from_ip, unsigned short from_port,
-                             const std::string &bytes) {
-    OnDatagram(from_ip, from_port, bytes);
-  });
+  if (udp_ptr != nullptr) {
+    udp_ptr->SetHandler([this](const std::string &from_ip, unsigned short from_port,
+                               const std::string &bytes) {
+      OnDatagram(from_ip, from_port, bytes);
+    });
+  }
   LOG_INFO("quic start client {} {}:{} local {}", account_id, ip, port,
-           udp_ptr->Port());
+           udp_ptr != nullptr ? udp_ptr->Port() : 0);
   return true;
 }
 
@@ -865,7 +881,7 @@ const std::string &QuicConn::AccountId() const { return account_id_; }
 
 const std::string &QuicConn::Via() const { return via_; }
 
-bool QuicConn::UsesPunch() const { return false; }
+bool QuicConn::UsesPunch() const { return via_ == "UDP"; }
 
 bool QuicConn::MatchesPeer(const std::string &ip, unsigned short port) const {
   std::lock_guard<std::mutex> lock(mu_);
@@ -934,7 +950,8 @@ bool QuicConn::SendMedia(const std::string &kind, const std::string &name,
   SSL_set_blocking_mode(stream, 0);
   Stream media;
   media.ssl = stream;
-  media.outgoing = "MEDIA\n" + kind + "\n" + name + "\n" + bytes;
+  media.outgoing = "MEDIA\n" + kind + "\n" + name + "\n" +
+                   std::to_string(bytes.size()) + "\n" + bytes;
   media_out_.push_back(std::move(media));
   return true;
 }
@@ -1124,14 +1141,56 @@ void QuicConn::Identify(const std::string &account_id) {
 }
 
 void QuicConn::HandleMedia(Stream &stream) {
-  const auto kind_end = stream.incoming.find('\n');
-  if (kind_end == std::string::npos) {
-    return;
+  if (!stream.media_started) {
+    const auto kind_end = stream.incoming.find('\n');
+    if (kind_end == std::string::npos) {
+      return;
+    }
+    const auto name_end = stream.incoming.find('\n', kind_end + 1);
+    if (name_end == std::string::npos) {
+      return;
+    }
+    const auto size_end = stream.incoming.find('\n', name_end + 1);
+    if (size_end == std::string::npos) {
+      return;
+    }
+    const std::string size_text =
+        stream.incoming.substr(name_end + 1, size_end - name_end - 1);
+    if (size_text.empty() ||
+        size_text.find_first_not_of("0123456789") != std::string::npos) {
+      stream.incoming.clear();
+      return;
+    }
+    const unsigned long long total = std::strtoull(size_text.c_str(), nullptr, 10);
+    if (total == 0 || total > kMaxMediaBytes) {
+      stream.incoming.clear();
+      return;
+    }
+    stream.media_kind = stream.incoming.substr(0, kind_end);
+    stream.media_name =
+        stream.incoming.substr(kind_end + 1, name_end - kind_end - 1);
+    stream.media_total = static_cast<std::uint32_t>(total);
+    stream.media_payload_at = size_end + 1;
+    stream.media_started = true;
+    if (identified_) {
+      QuicEngine::GetInstance().DeliverMediaProgress(
+          account_id_, stream.media_kind, stream.media_name, 0,
+          stream.media_total);
+    }
   }
-  const auto name_end = stream.incoming.find('\n', kind_end + 1);
-  if (name_end == std::string::npos) {
-    return;
+
+  std::uint32_t received = 0;
+  if (stream.incoming.size() > stream.media_payload_at) {
+    const std::size_t got = stream.incoming.size() - stream.media_payload_at;
+    received = static_cast<std::uint32_t>(
+        got > stream.media_total ? stream.media_total : got);
   }
+  if (identified_ && received > 0) {
+    QuicEngine::GetInstance().DeliverMediaProgress(
+        account_id_, stream.media_kind, stream.media_name, received,
+        stream.media_total);
+  }
+
   if (SSL_get_stream_read_state(stream.ssl) != SSL_STREAM_STATE_FINISHED &&
       SSL_has_pending(stream.ssl)) {
     return;
@@ -1141,18 +1200,38 @@ void QuicConn::HandleMedia(Stream &stream) {
   while (SSL_read_ex(stream.ssl, extra, sizeof(extra), &n) && n > 0) {
     stream.incoming.append(extra, n);
   }
+  if (stream.incoming.size() > stream.media_payload_at) {
+    const std::size_t got = stream.incoming.size() - stream.media_payload_at;
+    received = static_cast<std::uint32_t>(
+        got > stream.media_total ? stream.media_total : got);
+    if (identified_ && received > 0) {
+      QuicEngine::GetInstance().DeliverMediaProgress(
+          account_id_, stream.media_kind, stream.media_name, received,
+          stream.media_total);
+    }
+  }
   if (SSL_get_stream_read_state(stream.ssl) != SSL_STREAM_STATE_FINISHED &&
       SSL_get_stream_read_state(stream.ssl) != SSL_STREAM_STATE_CONN_CLOSED) {
     return;
   }
-  const std::string kind = stream.incoming.substr(0, kind_end);
-  const std::string name =
-      stream.incoming.substr(kind_end + 1, name_end - kind_end - 1);
-  const std::string bytes = stream.incoming.substr(name_end + 1);
+  if (stream.incoming.size() < stream.media_payload_at + stream.media_total) {
+    LOG_ERROR("quic media incomplete {} {}", stream.media_name,
+              stream.incoming.size());
+    stream.incoming.clear();
+    stream.media_started = false;
+    return;
+  }
+  const std::string bytes =
+      stream.incoming.substr(stream.media_payload_at, stream.media_total);
   if (identified_) {
-    QuicEngine::GetInstance().DeliverMedia(account_id_, kind, name, bytes);
+    QuicEngine::GetInstance().DeliverMediaProgress(
+        account_id_, stream.media_kind, stream.media_name, stream.media_total,
+        stream.media_total);
+    QuicEngine::GetInstance().DeliverMedia(account_id_, stream.media_kind,
+                                           stream.media_name, bytes);
   }
   stream.incoming.clear();
+  stream.media_started = false;
 }
 
 void QuicConn::HandleRealtime(Stream &stream, int kind) {
@@ -1218,10 +1297,14 @@ struct QuicEngine::Impl {
   std::function<void(const std::string &, const std::string &, const std::string &,
                      const std::string &)>
       media_handler;
+  std::function<void(const std::string &, const std::string &, const std::string &,
+                     std::uint32_t, std::uint32_t)>
+      media_progress_handler;
   std::function<void(const std::string &, int, const std::uint8_t *, std::uint32_t)>
       stream_handler;
   std::function<void(std::shared_ptr<QuicConn>)> accept_handler;
   std::function<void()> pump_handler;
+  std::set<std::string> wan_peers;
 
   std::thread worker;
   bool running = false;
@@ -1298,8 +1381,19 @@ void QuicEngine::Start(const std::string &client_id) {
   }
   QuicUdpClient *udp = impl_->udp.get();
   SetPunchSend(impl_->listen_bio,
-               [udp](const std::string &ip, unsigned short port,
-                     const std::string &bytes) { udp->SendTo(ip, port, bytes); });
+               [this, udp](const std::string &ip, unsigned short port,
+                           const std::string &bytes) {
+                 bool wan = false;
+                 {
+                   std::lock_guard<std::mutex> lock(impl_->mu);
+                   wan = impl_->wan_peers.count(ip + ":" + std::to_string(port)) != 0;
+                 }
+                 if (wan) {
+                   UdpClient::GetInstance().SendTo(ip, port, bytes);
+                 } else {
+                   udp->SendTo(ip, port, bytes);
+                 }
+               });
   SSL_set_bio(impl_->listener, impl_->listen_bio, impl_->listen_bio);
   if (!SSL_listen(impl_->listener) ||
       !SSL_set_blocking_mode(impl_->listener, 0)) {
@@ -1361,6 +1455,14 @@ void QuicEngine::SetMediaHandler(
   impl_->media_handler = std::move(handler);
 }
 
+void QuicEngine::SetMediaProgressHandler(
+    std::function<void(const std::string &, const std::string &,
+                       const std::string &, std::uint32_t, std::uint32_t)>
+        handler) {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  impl_->media_progress_handler = std::move(handler);
+}
+
 void QuicEngine::SetStreamHandler(
     std::function<void(const std::string &, int, const std::uint8_t *,
                        std::uint32_t)>
@@ -1406,6 +1508,23 @@ void QuicEngine::DeliverMedia(const std::string &account_id,
   }
 }
 
+void QuicEngine::DeliverMediaProgress(const std::string &account_id,
+                                      const std::string &kind,
+                                      const std::string &name,
+                                      std::uint32_t received,
+                                      std::uint32_t total) {
+  std::function<void(const std::string &, const std::string &,
+                     const std::string &, std::uint32_t, std::uint32_t)>
+      handler;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    handler = impl_->media_progress_handler;
+  }
+  if (handler) {
+    handler(account_id, kind, name, received, total);
+  }
+}
+
 void QuicEngine::DeliverStream(const std::string &account_id, int kind,
                                const std::uint8_t *data, std::uint32_t size) {
   std::function<void(const std::string &, int, const std::uint8_t *,
@@ -1425,6 +1544,15 @@ void QuicEngine::OnDatagram(const std::string &ip, unsigned short port,
   if (impl_->listen_bio != nullptr) {
     PushPunch(impl_->listen_bio, ip, port, bytes);
   }
+}
+
+void QuicEngine::OnWanDatagram(const std::string &ip, unsigned short port,
+                               const std::string &bytes) {
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->wan_peers.insert(ip + ":" + std::to_string(port));
+  }
+  OnDatagram(ip, port, bytes);
 }
 
 void QuicEngine::Impl::Pump() {

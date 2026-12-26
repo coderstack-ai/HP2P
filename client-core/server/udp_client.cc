@@ -184,6 +184,38 @@ void UdpClient::SetServerPort(unsigned short port) {
   }
 }
 
+void UdpClient::SendTo(const std::string &ip, unsigned short port,
+                       const std::string &bytes) {
+  if (ip.empty() || port == 0 || bytes.empty()) {
+    return;
+  }
+  boost::asio::post(ioc_, [this, ip, port, bytes] {
+    OpenSocket();
+    if (!socket_.is_open()) {
+      return;
+    }
+    boost::system::error_code address_ec;
+    const auto address = boost::asio::ip::make_address(ip, address_ec);
+    if (address_ec) {
+      return;
+    }
+    boost::system::error_code send_ec;
+    socket_.send_to(boost::asio::buffer(bytes),
+                    boost::asio::ip::udp::endpoint(address, port), 0, send_ec);
+    if (send_ec) {
+      LOG_INFO("udp send to {}:{} {}", ip, port, send_ec.message());
+    }
+  });
+}
+
+void UdpClient::SetHandler(
+    std::function<void(const std::string &ip, unsigned short port,
+                       const std::string &bytes)>
+        handler) {
+  std::lock_guard<std::mutex> lock(handler_mu_);
+  handler_ = std::move(handler);
+}
+
 void UdpClient::SetLanPort(unsigned short port) {
   if (port == 0) {
     throw std::runtime_error("invalid lan port");
@@ -273,10 +305,22 @@ void UdpClient::OnReceive(const boost::system::error_code &ec, std::size_t bytes
     return;
   }
   const std::string packet(recv_buffer_.data(), bytes);
-  if (IsServer(EndpointIp(recv_remote_), recv_remote_.port())) {
+  const std::string ip = EndpointIp(recv_remote_);
+  const unsigned short port = recv_remote_.port();
+  if (IsServer(ip, port)) {
     OnServerPacket(packet);
   } else {
-    ForwardToLan(packet);
+    std::function<void(const std::string &, unsigned short, const std::string &)>
+        handler;
+    {
+      std::lock_guard<std::mutex> lock(handler_mu_);
+      handler = handler_;
+    }
+    if (handler) {
+      handler(ip, port, packet);
+    } else {
+      ForwardToLan(packet);
+    }
   }
   DoReceive();
 }

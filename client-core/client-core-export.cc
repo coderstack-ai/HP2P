@@ -205,6 +205,24 @@ extern "C" int ClientCoreSetMediaHandler(ClientCoreMediaFn fn, void *user) {
   return 0;
 }
 
+extern "C" int ClientCoreSetMediaProgressHandler(ClientCoreMediaProgressFn fn, void *user) {
+  try {
+    if (!fn) {
+      Msg::GetInstance().SetMediaProgressHandler(nullptr);
+    } else {
+      Msg::GetInstance().SetMediaProgressHandler([fn, user](const std::string &account_id, const std::string &kind, const std::string &name, std::uint32_t received, std::uint32_t total) {
+        fn(account_id.c_str(), kind.c_str(), name.c_str(), received, total, user);
+      });
+    }
+    SetLastError("");
+  } catch (const std::exception &ex) {
+    LOG_ERROR("{}", ex.what());
+    SetLastError(ex.what());
+    return 1;
+  }
+  return 0;
+}
+
 extern "C" int ClientCoreSendMedia(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size, char *via, int via_capacity) {
   try {
     if (!account_id || !kind || !name) {

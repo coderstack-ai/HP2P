@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package hybrid.p2p;
 
-// 一条 WebSocket 二进制帧。server-core 处理登陆、心跳和对端查询。
+// 一条 WebSocket 二进制帧。server-core 处理登陆、心跳、对端查询和打洞通知。
 message Envelope {
   MessageType type = 1;
   bytes payload = 2;
@@ -20,6 +20,10 @@ enum MessageType {
   // 查询对端是否在线，以及对方上报的地址。
   MESSAGE_TYPE_PEER_QUERY = 7;
   MESSAGE_TYPE_PEER_INFO = 8;
+  // 客户端向服务器请求与对端互打。
+  MESSAGE_TYPE_PUNCH_REQUEST = 9;
+  // 服务器通知对端发起一次打洞，并带上请求方的公网地址。
+  MESSAGE_TYPE_PUNCH_NOTIFY = 10;
 }
 
 message Login {
@@ -42,6 +46,7 @@ message Heartbeat {
   uint32 public_port = 3;
   // 客户端 IPv6 监听地址。没有可用 IPv6 时为空。
   string ipv6 = 4;
+  // 客户端局域网监听端口。存在 IPv6 时，这个端口就是 IPv6 端口。
   uint32 ipv6_port = 5;
 }
 
@@ -64,4 +69,16 @@ message PeerInfo {
   uint32 ipv4_port = 4;
   string ipv6 = 5;
   uint32 ipv6_port = 6;
+}
+
+message PunchRequest {
+  // 要对端打洞的客户端 ID。
+  string client_id = 1;
+}
+
+message PunchNotify {
+  // 发起打洞的客户端 ID，以及它的 UDP 公网地址。
+  string client_id = 1;
+  string ipv4 = 2;
+  uint32 ipv4_port = 3;
 }
