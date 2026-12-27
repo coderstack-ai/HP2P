@@ -250,15 +250,16 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
     if (!PunchAndWait(peer)) {
       LOG_ERROR("ensure quic udp punch failed {} {}:{}", account_id, peer.ipv4,
                 peer.ipv4_port);
-    }
-    if (ConnectQuic(account_id, peer.ipv4, peer.ipv4_port, false, "UDP", true)) {
+    } else if (ConnectQuic(account_id, peer.ipv4, peer.ipv4_port, false, "UDP",
+                           true)) {
       if (via != nullptr) {
         *via = "UDP";
       }
       return true;
+    } else {
+      LOG_ERROR("ensure quic peer connect failed {} {}:{}", account_id, peer.ipv4,
+                peer.ipv4_port);
     }
-    LOG_ERROR("ensure quic peer connect failed {} {}:{}", account_id, peer.ipv4,
-              peer.ipv4_port);
   } else {
     LOG_INFO("ensure quic udp miss {} {}:{}", account_id, peer.ipv4,
              peer.ipv4_port);

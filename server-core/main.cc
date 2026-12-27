@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
   if (ServerCoreCreate(ws_port, udp_port, nullptr, nullptr) != 0) {
     return 1;
   }
-  std::cout << "WebSocket 监听 127.0.0.1:" << ws_port << " ，UDP 监听 0.0.0.0:" << udp_port
+  std::cout << "WebSocket 监听 127.0.0.1:" << ws_port << " ，UDP/TCP 监听 0.0.0.0:" << udp_port
             << " ，按 Ctrl+C 退出" << std::endl;
 
 #if defined(_WIN32)

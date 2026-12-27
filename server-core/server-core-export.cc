@@ -1,6 +1,7 @@
 #include "server-core-export.h"
 
 #include "logger.h"
+#include "tcp_server.h"
 #include "udp_server.h"
 #include "ws_server.h"
 
@@ -12,6 +13,7 @@ extern "C" int ServerCoreCreate(std::uint16_t ws_port, std::uint16_t udp_port, S
     (void)fn;
     (void)user;
     UdpServer::GetInstance().Start(udp_port);
+    TcpServer::GetInstance().Start(udp_port);
     WsServer::GetInstance().Start(ws_port, udp_port);
   } catch (const std::exception &ex) {
     LOG_ERROR("{}", ex.what());

@@ -5,7 +5,8 @@ add_executable(server-core
   ws/client_registry.cc
   ws/ws_listener.cc
   ws/ws_session.cc
-  udp/udp_server.cc)
+  udp/udp_server.cc
+  tcp/tcp_server.cc)
 
 if(WIN32)
   target_compile_definitions(server-core PRIVATE
@@ -18,7 +19,8 @@ target_include_directories(server-core
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/ws"
-    "${CMAKE_CURRENT_SOURCE_DIR}/udp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/udp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tcp")
 
 target_link_libraries(server-core
   PRIVATE

@@ -1,0 +1,46 @@
+2026-12-26 22:41:26,956 - aqt.main - INFO - installer 20260 aqtinstall(aqt) v3.3.0 on Python 3.12.8 [CPython MSC v.1942 64 bit (AMD64)]
+2026-12-26 22:41:26,957 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/Updates.xml.sha256
+2026-12-26 22:41:40,256 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/680/msvc2022_64/Updates.xml.sha256
+2026-12-26 22:41:54,495 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/680/msvc2022_64/Updates.xml.sha256
+2026-12-26 22:42:08,856 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/680/msvc2022_64/Updates.xml.sha256
+2026-12-26 22:42:26,096 - aqt.helper - WARNING - helper 20260 Connection to 'https://download.qt.io' failed. Retrying with fallback 'https://master.qt.io/'.
+2026-12-26 22:42:26,096 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/Updates.xml.sha256
+2026-12-26 22:42:40,600 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/Updates.xml.sha256
+2026-12-26 22:42:51,474 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/680/msvc2022_64/Updates.xml.sha256
+2026-12-26 22:43:13,254 - aqt.archives - INFO - archives 20260 Found extension qtwebengine
+2026-12-26 22:43:13,254 - aqt.helper - DEBUG - helper 20260 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtpdf/680/msvc2022_64/Updates.xml.sha256
+2026-12-26 22:43:23,464 - aqt.archives - INFO - archives 20260 Found extension qtpdf
+2026-12-26 22:43:24,289 - aqt.helper - DEBUG - helper 21072 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-26 22:43:24,289 - aqt.helper - DEBUG - helper 22868 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtsvg-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-26 22:43:24,299 - aqt.helper - DEBUG - helper 8340 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtdeclarative-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-26 22:43:24,299 - aqt.helper - DEBUG - helper 7992 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttools-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-26 22:43:26,764 - aqt.helper - INFO - helper 22868 Downloading qtsvg...
+2026-12-26 22:43:26,764 - aqt.installer - DEBUG - installer 22868 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtsvg-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:43:28,173 - aqt.helper - INFO - helper 7992 Downloading qttools...
+2026-12-26 22:43:28,174 - aqt.installer - DEBUG - installer 7992 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttools-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:43:29,547 - aqt.helper - INFO - helper 21072 Downloading qtbase...
+2026-12-26 22:43:29,547 - aqt.installer - DEBUG - installer 21072 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:43:30,895 - aqt.helper - INFO - helper 8340 Downloading qtdeclarative...
+2026-12-26 22:43:30,895 - aqt.installer - DEBUG - installer 8340 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qtdeclarative-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:44:42,365 - aqt.installer - INFO - installer 22868 Finished installation of qtsvg-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z in 78.07825140
+2026-12-26 22:44:42,375 - aqt.helper - DEBUG - helper 22868 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-26 22:44:45,866 - aqt.helper - INFO - helper 22868 Downloading qttranslations...
+2026-12-26 22:44:45,866 - aqt.installer - DEBUG - installer 22868 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:45:00,103 - aqt.helper - WARNING - helper 22868 Connection to 'https://master.qt.io/' failed. Retrying with fallback 'https://mirrors.ustc.edu.cn/qtproject/'.
+2026-12-26 22:45:00,104 - aqt.installer - DEBUG - installer 22868 Download URL: https://mirrors.ustc.edu.cn/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:45:02,303 - aqt.helper - INFO - helper 22868 Downloading qttranslations: attempt #2...
+2026-12-26 22:45:02,303 - aqt.installer - DEBUG - installer 22868 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:45:16,648 - aqt.helper - WARNING - helper 22868 Connection to 'https://master.qt.io/' failed. Retrying with fallback 'https://ftp.fau.de/qtproject/'.
+2026-12-26 22:45:16,648 - aqt.installer - DEBUG - installer 22868 Download URL: https://ftp.fau.de/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-26 22:45:32,576 - aqt.helper - INFO - helper 22868 Success on attempt #2: Downloading qttranslations
+2026-12-26 22:45:33,538 - aqt.installer - INFO - installer 22868 Finished installation of qttranslations-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z in 51.16460440
+2026-12-26 22:45:33,555 - aqt.helper - DEBUG - helper 22868 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750d3dcompiler_47-x64.7z.sha256
+2026-12-26 22:45:35,478 - aqt.helper - INFO - helper 22868 Downloading d3dcompiler_47...
+2026-12-26 22:45:35,478 - aqt.installer - DEBUG - installer 22868 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750d3dcompiler_47-x64.7z
+2026-12-26 22:45:48,592 - aqt.installer - INFO - installer 22868 Finished installation of d3dcompiler_47-x64.7z in 15.03957120
+2026-12-26 22:45:48,603 - aqt.helper - DEBUG - helper 22868 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750opengl32sw-64-mesa_11_2_2-signed_sha256.7z.sha256
+2026-12-26 22:45:50,578 - aqt.helper - INFO - helper 22868 Downloading opengl32sw...
+2026-12-26 22:45:50,578 - aqt.installer - DEBUG - installer 22868 Download URL: https://master.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750opengl32sw-64-mesa_11_2_2-signed_sha256.7z
+2026-12-26 22:46:04,898 - aqt.helper - WARNING - helper 22868 Connection to 'https://master.qt.io/' failed. Retrying with fallback 'https://mirrors.aliyun.com/qt/'.
+2026-12-26 22:46:04,898 - aqt.installer - DEBUG - installer 22868 Download URL: https://mirrors.aliyun.com/qt/online/qtsdkrepository/windows_x86/desktop/qt6_680/qt6_680/qt.qt6.680.win64_msvc2022_64/6.8.0-0-202410030750opengl32sw-64-mesa_11_2_2-signed_sha256.7z
+2026-12-26 22:46:10,109 - aqt.installer - INFO - installer 22868 Finished installation of opengl32sw-64-mesa_11_2_2-signed_sha256.7z in 21.50833880
