@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 
 Item {
     id: root
@@ -8,6 +9,11 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "#F5F5F7"
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        onPressed: Window.window.startSystemMove()
     }
 
     ColumnLayout {

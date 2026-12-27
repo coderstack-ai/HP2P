@@ -2,7 +2,7 @@ if(NOT Qt6_DIR AND WIN32 AND EXISTS "D:/ProgramData/Qt/6.12.1/mingw_64")
   list(PREPEND CMAKE_PREFIX_PATH "D:/ProgramData/Qt/6.12.1/mingw_64")
 endif()
 
-find_package(Qt6 QUIET COMPONENTS Core Gui Qml Quick QuickControls2 QuickDialogs2)
+find_package(Qt6 QUIET COMPONENTS Core Gui Qml Quick QuickControls2 QuickDialogs2 Multimedia)
 if(NOT Qt6_FOUND)
   message(STATUS "未找到 Qt 6，跳过 client-app-chat")
   return()
@@ -16,15 +16,19 @@ qt_policy(SET QTP0004 NEW)
 qt_add_executable(client-app-chat
   src/main.cc
   src/chat_bridge.cc
-  src/chat_bridge.h)
+  src/chat_bridge.h
+  src/call_engine.cc
+  src/call_engine.h)
 
 qt_add_qml_module(client-app-chat
   URI Hp2pChat
   VERSION 1.0
   QML_FILES
     qml/Main.qml
+    qml/CallOverlay.qml
     qml/desktop/DesktopLoginPage.qml
     qml/desktop/DesktopHomePage.qml
+    qml/desktop/NavIcon.qml
     qml/mobile/MobileLoginPage.qml
     qml/mobile/MobileHomePage.qml)
 
@@ -39,7 +43,8 @@ target_link_libraries(client-app-chat PRIVATE
   Qt6::Qml
   Qt6::Quick
   Qt6::QuickControls2
-  Qt6::QuickDialogs2)
+  Qt6::QuickDialogs2
+  Qt6::Multimedia)
 
 if(WIN32)
   set_target_properties(client-app-chat PROPERTIES

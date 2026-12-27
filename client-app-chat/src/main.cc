@@ -1,4 +1,5 @@
 #include "chat_bridge.h"
+#include "client-app-chat-core-export.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -8,10 +9,20 @@
 #include <QQuickStyle>
 #include <QUrl>
 
+#include <cstdlib>
+
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 int main(int argc, char *argv[]) {
   QGuiApplication app(argc, argv);
   QGuiApplication::setApplicationName(QStringLiteral("HP2PChat"));
   QGuiApplication::setOrganizationName(QStringLiteral("HP2P"));
+  QGuiApplication::setQuitOnLastWindowClosed(true);
   QQuickStyle::setStyle(QStringLiteral("Basic"));
 
   ChatBridge chat;
@@ -34,7 +45,17 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl(QStringLiteral("qrc:/Hp2pChat/qml/Main.qml")));
   }
   if (engine.rootObjects().isEmpty()) {
+    ChatCoreShutdown();
     return -1;
   }
-  return app.exec();
+  QObject::connect(&app, &QGuiApplication::lastWindowClosed, &chat,
+                   &ChatBridge::quit);
+  const int rc = app.exec();
+  chat.quit();
+  ChatCoreShutdown();
+#if defined(Q_OS_WIN)
+  ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(rc));
+#else
+  std::_Exit(rc);
+#endif
 }

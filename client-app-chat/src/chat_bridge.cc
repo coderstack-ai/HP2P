@@ -1,20 +1,37 @@
 #include "chat_bridge.h"
 
+#include "call_engine.h"
 #include "client-app-chat-core-export.h"
 
+#include <QAudioDevice>
+#include <QCameraDevice>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QMediaDevices>
 #include <QMetaObject>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantMap>
+#include <QWindow>
 
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
+
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -55,6 +72,77 @@ QString LocalPath(const QString &path) {
   return path;
 }
 
+QVariantMap DeviceItem(const QString &id, const QString &title) {
+  QVariantMap item;
+  item.insert(QStringLiteral("id"), id);
+  item.insert(QStringLiteral("title"), title);
+  return item;
+}
+
+QString ReadSetting(const char *key) {
+  char buffer[512] = {};
+  if (ChatCoreGetAccountSetting(key, buffer, sizeof(buffer)) != 0) {
+    return {};
+  }
+  return Clip(buffer, sizeof(buffer));
+}
+
+void ForceProcessExit() {
+#if defined(Q_OS_WIN)
+  ::TerminateProcess(::GetCurrentProcess(), 0);
+#else
+  std::_Exit(0);
+#endif
+}
+
+void StartExitWatchdog() {
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    ForceProcessExit();
+  }).detach();
+}
+
+} // namespace
+
+namespace {
+
+ChatBridge *g_call_bridge = nullptr;
+
+void NativeCall(const char *account_id, const char *action, const char *call_id,
+                const char *media, void *user) {
+  auto *bridge = static_cast<ChatBridge *>(user);
+  if (bridge == nullptr) {
+    return;
+  }
+  const QString account = QString::fromUtf8(account_id ? account_id : "");
+  const QString act = QString::fromUtf8(action ? action : "");
+  const QString id = QString::fromUtf8(call_id ? call_id : "");
+  const QString kind = QString::fromUtf8(media ? media : "");
+  QMetaObject::invokeMethod(
+      bridge,
+      [bridge, account, act, id, kind] {
+        bridge->handleCallSignal(account, act, id, kind);
+      },
+      Qt::QueuedConnection);
+}
+
+void NativeStream(const char *account_id, int kind, const uint8_t *data,
+                  uint32_t size, void *user) {
+  auto *bridge = static_cast<ChatBridge *>(user);
+  if (bridge == nullptr || data == nullptr || size == 0 || size > 1024 * 1024) {
+    return;
+  }
+  const QString account = QString::fromUtf8(account_id ? account_id : "");
+  const QByteArray bytes(reinterpret_cast<const char *>(data),
+                         static_cast<int>(size));
+  QMetaObject::invokeMethod(
+      bridge,
+      [bridge, account, kind, bytes] {
+        bridge->handleRemoteStream(account, kind, bytes);
+      },
+      Qt::QueuedConnection);
+}
+
 } // namespace
 
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent) {
@@ -68,6 +156,24 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent) {
       refreshMessages();
     }
   });
+  call_timer_.setSingleShot(true);
+  connect(&call_timer_, &QTimer::timeout, this, [this] {
+    if (call_phase_ == CallPhase::Outgoing ||
+        call_phase_ == CallPhase::Incoming) {
+      endCall(true, QStringLiteral("无人接听"));
+    }
+  });
+  call_hide_timer_.setSingleShot(true);
+  connect(&call_hide_timer_, &QTimer::timeout, this, [this] {
+    call_visible_ = false;
+    emit callChanged();
+  });
+}
+
+ChatBridge::~ChatBridge() {
+  if (login_thread_.joinable()) {
+    login_thread_.join();
+  }
 }
 
 bool ChatBridge::mobile() const {
@@ -190,12 +296,15 @@ void ChatBridge::login(const QString &server, const QString &account) {
   const auto host_utf8 = host.toUtf8();
   const auto name_utf8 = name.toUtf8();
   const auto id_utf8 = id.toUtf8();
-  std::thread([this, host_utf8, name_utf8, id_utf8, id] {
+  if (login_thread_.joinable()) {
+    login_thread_.join();
+  }
+  login_thread_ = std::thread([this, host_utf8, name_utf8, id_utf8, id] {
     const int rc = ChatCoreLogin(host_utf8.constData(), name_utf8.constData(),
                                  id_utf8.constData(), id_utf8.constData());
     QMetaObject::invokeMethod(
         this, [this, rc, id] { finishLogin(rc, id); }, Qt::QueuedConnection);
-  }).detach();
+  });
 }
 
 void ChatBridge::finishLogin(int rc, const QString &account) {
@@ -223,10 +332,13 @@ void ChatBridge::finishLogin(int rc, const QString &account) {
   refreshFriends();
   refreshItems();
   refresh_timer_.start();
+  bindCallHandlers();
   setStatus({});
 }
 
 void ChatBridge::logout() {
+  endCall(true, {});
+  unbindCallHandlers();
   refresh_timer_.stop();
   ChatCoreDeinit();
   logged_in_ = false;
@@ -245,15 +357,37 @@ void ChatBridge::logout() {
 }
 
 void ChatBridge::quit() {
+  if (quitting_) {
+    return;
+  }
+  quitting_ = true;
+
+  const auto windows = QGuiApplication::topLevelWindows();
+  for (QWindow *window : windows) {
+    if (window != nullptr) {
+      window->hide();
+    }
+  }
+
+  StartExitWatchdog();
+  endCall(false, {});
+  unbindCallHandlers();
   refresh_timer_.stop();
+  call_timer_.stop();
+  call_hide_timer_.stop();
+  if (login_thread_.joinable()) {
+    login_thread_.join();
+  }
   ChatCoreShutdown();
-  QCoreApplication::quit();
+  ForceProcessExit();
 }
 
 void ChatBridge::refresh() {
   refreshItems();
   refreshMessages();
 }
+
+void ChatBridge::refreshSettings() { loadSettings(); }
 
 void ChatBridge::refreshFriends() {
   friends_.clear();
@@ -630,11 +764,6 @@ void ChatBridge::loadSettings() {
   }
 
   adapters_.clear();
-  QVariantMap all;
-  all.insert(QStringLiteral("name"), QString());
-  all.insert(QStringLiteral("ipv4"), QString());
-  all.insert(QStringLiteral("title"), QStringLiteral("全部网卡"));
-  adapters_.push_back(all);
   int total = 0;
   if (ChatCoreGetLanAdapters(nullptr, 0, &total) == 0 && total > 0) {
     std::vector<ChatLanAdapter> rows(static_cast<size_t>(total));
@@ -650,11 +779,59 @@ void ChatBridge::loadSettings() {
       adapters_.push_back(item);
     }
   }
+
+  audio_in_ = ReadSetting("call_audio_in");
+  audio_out_ = ReadSetting("call_audio_out");
+  video_in_ = ReadSetting("call_video_in");
+
+  audio_inputs_.clear();
+  audio_inputs_.push_back(DeviceItem({}, QStringLiteral("系统默认麦克风")));
+  for (const auto &device : QMediaDevices::audioInputs()) {
+    audio_inputs_.push_back(
+        DeviceItem(QString::fromUtf8(device.id()), device.description()));
+  }
+  for (const auto &device : QMediaDevices::audioOutputs()) {
+    audio_inputs_.push_back(DeviceItem(
+        QStringLiteral("loopback:") + QString::fromUtf8(device.id()),
+        QStringLiteral("内录：") + device.description()));
+  }
+
+  audio_outputs_.clear();
+  audio_outputs_.push_back(DeviceItem({}, QStringLiteral("系统默认扬声器")));
+  for (const auto &device : QMediaDevices::audioOutputs()) {
+    audio_outputs_.push_back(
+        DeviceItem(QString::fromUtf8(device.id()), device.description()));
+  }
+
+  video_inputs_.clear();
+  video_inputs_.push_back(DeviceItem({}, QStringLiteral("系统默认摄像头")));
+  for (const auto &device : QMediaDevices::videoInputs()) {
+    video_inputs_.push_back(
+        DeviceItem(QString::fromUtf8(device.id()), device.description()));
+  }
+  const auto screens = QGuiApplication::screens();
+  if (screens.isEmpty()) {
+    video_inputs_.push_back(
+        DeviceItem(QStringLiteral("desktop:0"), QStringLiteral("桌面")));
+  } else {
+    for (int i = 0; i < screens.size(); ++i) {
+      QString title = QStringLiteral("桌面");
+      if (screens.size() > 1) {
+        title = screens[i] == QGuiApplication::primaryScreen()
+                    ? QStringLiteral("桌面（主屏）")
+                    : QStringLiteral("桌面 ") + QString::number(i + 1);
+      }
+      video_inputs_.push_back(
+          DeviceItem(QStringLiteral("desktop:") + QString::number(i), title));
+    }
+  }
   emit settingsChanged();
 }
 
 bool ChatBridge::saveSettings(const QString &name, bool block_stranger,
-                              bool send_on_enter, const QString &adapter_ipv4) {
+                              bool send_on_enter, const QString &adapter_ipv4,
+                              const QString &audio_in, const QString &audio_out,
+                              const QString &video_in) {
   if (ChatCoreSetAccountName(name.trimmed().toUtf8().constData()) != 0) {
     setError(coreError());
     return false;
@@ -664,10 +841,13 @@ bool ChatBridge::saveSettings(const QString &name, bool block_stranger,
   ChatCoreSetAccountSetting("send_on_enter", send_on_enter ? "1" : "0");
   ChatCoreSetLanAdapter(adapter_ipv4.toUtf8().constData());
   ChatCoreSetAccountSetting("lan_adapter", adapter_ipv4.toUtf8().constData());
+  ChatCoreSetAccountSetting("call_audio_in", audio_in.toUtf8().constData());
+  ChatCoreSetAccountSetting("call_audio_out", audio_out.toUtf8().constData());
+  ChatCoreSetAccountSetting("call_video_in", video_in.toUtf8().constData());
   display_name_ = name.trimmed().isEmpty() ? account_ : name.trimmed();
   emit displayNameChanged();
   loadSettings();
-  setStatus(QStringLiteral("已保存"));
+  setStatus({});
   return true;
 }
 
@@ -677,4 +857,230 @@ QString ChatBridge::avatarText(const QString &title) const {
     return QStringLiteral("?");
   }
   return text.left(1);
+}
+
+bool ChatBridge::canCall() const {
+  static const QRegularExpression kId(QStringLiteral("^[0-9]{6,12}$"));
+  return logged_in_ && !session_id_.isEmpty() && kId.match(chat_obj_).hasMatch();
+}
+
+QString ChatBridge::jpegUrl(const QByteArray &jpeg) {
+  if (jpeg.isEmpty()) {
+    return {};
+  }
+  return QStringLiteral("data:image/jpeg;base64,") +
+         QString::fromLatin1(jpeg.toBase64());
+}
+
+void ChatBridge::bindCallHandlers() {
+  g_call_bridge = this;
+  ChatCoreSetCallHandler(&NativeCall, this);
+  ChatCoreSetStreamHandler(&NativeStream, this);
+}
+
+void ChatBridge::unbindCallHandlers() {
+  ChatCoreSetCallHandler(nullptr, nullptr);
+  ChatCoreSetStreamHandler(nullptr, nullptr);
+  if (g_call_bridge == this) {
+    g_call_bridge = nullptr;
+  }
+}
+
+QString ChatBridge::peerTitle(const QString &account_id) {
+  for (const auto &value : friends_) {
+    const auto map = value.toMap();
+    if (map.value(QStringLiteral("id")).toString() == account_id) {
+      return map.value(QStringLiteral("title")).toString();
+    }
+  }
+  return account_id;
+}
+
+void ChatBridge::startVoiceCall() { startOutgoingCall(false); }
+
+void ChatBridge::startVideoCall() { startOutgoingCall(true); }
+
+void ChatBridge::startOutgoingCall(bool video) {
+  if (call_phase_ != CallPhase::Idle || !canCall()) {
+    return;
+  }
+  call_session_id_ = session_id_;
+  call_peer_id_ = chat_obj_;
+  call_peer_title_ = chat_title_.isEmpty() ? chat_obj_ : chat_title_;
+  call_id_ = QUuid::createUuid().toString(QUuid::Id128);
+  call_media_ = video ? QStringLiteral("video") : QStringLiteral("audio");
+  call_phase_ = CallPhase::Outgoing;
+  call_visible_ = true;
+  call_status_ = QStringLiteral("正在呼叫…");
+  remote_video_url_.clear();
+  local_video_url_.clear();
+  emit callChanged();
+  sendCallSignal(QStringLiteral("invite"));
+  call_timer_.start(45000);
+}
+
+void ChatBridge::handleCallSignal(const QString &account_id,
+                                  const QString &action, const QString &call_id,
+                                  const QString &media) {
+  const auto key = account_id + "|" + action + "|" + call_id;
+  if (seen_call_signals_.contains(key)) {
+    return;
+  }
+  seen_call_signals_.insert(key);
+  if (call_phase_ == CallPhase::Idle) {
+    if (action != QLatin1String("invite")) {
+      return;
+    }
+    char buffer[32] = {};
+    if (ChatCoreEnsureSession(account_id.toUtf8().constData(), buffer,
+                              sizeof(buffer)) != 0) {
+      return;
+    }
+    call_session_id_ = Clip(buffer, sizeof(buffer));
+    call_peer_id_ = account_id;
+    call_peer_title_ = peerTitle(account_id);
+    call_id_ = call_id;
+    call_media_ = media == QLatin1String("video") ? QStringLiteral("video")
+                                                 : QStringLiteral("audio");
+    call_phase_ = CallPhase::Incoming;
+    call_visible_ = true;
+    call_status_ = call_media_ == QLatin1String("video")
+                       ? QStringLiteral("邀请你视频通话")
+                       : QStringLiteral("邀请你语音通话");
+    emit callChanged();
+    call_timer_.start(45000);
+    return;
+  }
+  if (call_peer_id_ != account_id || call_id_ != call_id) {
+    if (action == QLatin1String("invite")) {
+      replyBusy(account_id, call_id, media);
+    }
+    return;
+  }
+  if (action == QLatin1String("accept") &&
+      call_phase_ == CallPhase::Outgoing) {
+    beginActiveCall();
+    return;
+  }
+  if (action == QLatin1String("reject")) {
+    endCall(false, QStringLiteral("对方已拒绝"));
+    return;
+  }
+  if (action == QLatin1String("busy")) {
+    endCall(false, QStringLiteral("对方忙线中"));
+    return;
+  }
+  if (action == QLatin1String("hangup")) {
+    endCall(false, QStringLiteral("通话已结束"));
+  }
+}
+
+void ChatBridge::handleRemoteStream(const QString &account_id, int kind,
+                                    const QByteArray &data) {
+  if (call_phase_ != CallPhase::Active || call_peer_id_ != account_id) {
+    return;
+  }
+  if (kind == CallEngine::kAudioKind) {
+    if (call_engine_) {
+      call_engine_->pushRemoteAudio(data);
+    }
+    return;
+  }
+  if (kind != CallEngine::kVideoKind || data.size() < 3) {
+    return;
+  }
+  remote_video_url_ = jpegUrl(data);
+  emit callChanged();
+}
+
+void ChatBridge::acceptCall() {
+  if (call_phase_ != CallPhase::Incoming) {
+    return;
+  }
+  sendCallSignal(QStringLiteral("accept"));
+  beginActiveCall();
+}
+
+void ChatBridge::rejectCall() {
+  if (call_phase_ != CallPhase::Incoming) {
+    return;
+  }
+  endCall(true, QStringLiteral("已拒绝"), QStringLiteral("reject"));
+}
+
+void ChatBridge::hangupCall() { endCall(true, QStringLiteral("通话已结束")); }
+
+void ChatBridge::beginActiveCall() {
+  if (call_peer_id_.isEmpty() || call_phase_ == CallPhase::Active) {
+    return;
+  }
+  call_phase_ = CallPhase::Active;
+  call_timer_.stop();
+  call_status_ = call_media_ == QLatin1String("video")
+                     ? QStringLiteral("视频通话中")
+                     : QStringLiteral("语音通话中");
+  emit callChanged();
+  call_engine_ = std::make_unique<CallEngine>(this);
+  connect(call_engine_.get(), &CallEngine::localJpeg, this,
+          [this](const QByteArray &jpeg) {
+            local_video_url_ = jpegUrl(jpeg);
+            emit callChanged();
+          });
+  connect(call_engine_.get(), &CallEngine::failed, this,
+          [this](const QString &error) { endCall(true, error); });
+  if (!call_engine_->start(call_peer_id_, callVideo(), audio_in_, audio_out_,
+                           video_in_)) {
+    endCall(true, QStringLiteral("无法开始通话"));
+  }
+}
+
+void ChatBridge::endCall(bool notify_peer, const QString &status,
+                         const QString &action) {
+  call_timer_.stop();
+  if (notify_peer && call_phase_ != CallPhase::Idle) {
+    sendCallSignal(action);
+  }
+  if (call_engine_) {
+    call_engine_->stop();
+    call_engine_.reset();
+  }
+  call_phase_ = CallPhase::Idle;
+  call_session_id_.clear();
+  call_peer_id_.clear();
+  call_id_.clear();
+  remote_video_url_.clear();
+  local_video_url_.clear();
+  if (status.isEmpty()) {
+    call_visible_ = false;
+    call_status_.clear();
+    emit callChanged();
+    return;
+  }
+  call_status_ = status;
+  call_visible_ = true;
+  emit callChanged();
+  hideCallLater();
+}
+
+void ChatBridge::hideCallLater() { call_hide_timer_.start(2000); }
+
+void ChatBridge::sendCallSignal(const QString &action) {
+  if (call_session_id_.isEmpty() || call_id_.isEmpty()) {
+    return;
+  }
+  ChatCoreSendCallSignal(call_session_id_.toUtf8().constData(),
+                         action.toUtf8().constData(),
+                         call_id_.toUtf8().constData(),
+                         call_media_.toUtf8().constData());
+}
+
+void ChatBridge::replyBusy(const QString &account_id, const QString &call_id,
+                           const QString &media) {
+  char buffer[32] = {};
+  if (ChatCoreEnsureSession(account_id.toUtf8().constData(), buffer,
+                            sizeof(buffer)) != 0) {
+    return;
+  }
+  ChatCoreSendCallSignal(buffer, "busy", call_id.toUtf8().constData(),
+                         media == QLatin1String("video") ? "video" : "audio");
 }

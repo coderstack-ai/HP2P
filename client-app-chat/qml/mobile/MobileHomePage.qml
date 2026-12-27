@@ -147,7 +147,7 @@ Item {
                     Layout.fillWidth: true
                     onClicked: {
                         const adapter = Chat.adapters.length > mobileNic.currentIndex ? Chat.adapters[mobileNic.currentIndex].ipv4 : ""
-                        Chat.saveSettings(mobileNameBox.text, mobileBlockBox.checked, mobileSendKey.currentIndex === 0, adapter)
+                        Chat.saveSettings(mobileNameBox.text, mobileBlockBox.checked, mobileSendKey.currentIndex === 0, adapter, Chat.audioIn, Chat.audioOut, Chat.videoIn)
                     }
                     background: Rectangle { radius: 8; color: "#07C160"; implicitHeight: 44 }
                     contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
@@ -215,6 +215,24 @@ Item {
                 text: Chat.chatTitle
                 font.pixelSize: 17
                 color: "#191919"
+            }
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                Button {
+                    text: "语音"
+                    enabled: Chat.canCall
+                    onClicked: Chat.startVoiceCall()
+                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 48; implicitHeight: 28 }
+                }
+                Button {
+                    text: "视频"
+                    enabled: Chat.canCall
+                    onClicked: Chat.startVideoCall()
+                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 48; implicitHeight: 28 }
+                }
             }
         }
 

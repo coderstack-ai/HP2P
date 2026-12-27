@@ -11,9 +11,10 @@ ApplicationWindow {
     minimumHeight: Chat.mobile ? 480 : 480
     title: Chat.loggedIn ? "HP2PChat" : "登录"
     color: "#F5F5F7"
-    flags: Chat.mobile ? Qt.Window : (Qt.Window | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint)
+    flags: Chat.mobile ? Qt.Window : (Qt.Window | Qt.FramelessWindowHint)
 
     onClosing: function(close) {
+        close.accepted = true
         Chat.quit()
     }
 
@@ -28,6 +29,11 @@ ApplicationWindow {
             return Chat.mobile ? Qt.resolvedUrl("mobile/MobileHomePage.qml")
                                : Qt.resolvedUrl("desktop/DesktopHomePage.qml")
         }
+    }
+
+    CallOverlay {
+        anchors.fill: parent
+        z: 10
     }
 
     Connections {

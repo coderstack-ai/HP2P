@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 
 Item {
     id: root
@@ -25,6 +26,30 @@ Item {
         }
     }
 
+    function indexByValue(list, key, value) {
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i][key] === value) {
+                return i
+            }
+        }
+        return 0
+    }
+
+    function openSettings() {
+        root.showSettings = true
+        Chat.closeChat()
+        Chat.refreshSettings()
+        nameBox.text = Chat.displayName
+        blockBox.checked = Chat.blockStranger
+        sendKeyBox.currentIndex = Chat.sendOnEnter ? 0 : 1
+        nicBox.currentIndex = indexByValue(Chat.adapters, "ipv4", Chat.lanAdapter)
+        audioInBox.currentIndex = indexByValue(Chat.audioInputs, "id", Chat.audioIn)
+        audioOutBox.currentIndex = indexByValue(Chat.audioOutputs, "id", Chat.audioOut)
+        videoInBox.currentIndex = indexByValue(Chat.videoInputs, "id", Chat.videoIn)
+        settingsStatus.text = ""
+        nameBox.forceActiveFocus()
+    }
+
     FileDialog {
         id: fileDialog
         title: "选择文件"
@@ -41,6 +66,11 @@ Item {
             Layout.preferredWidth: 54
             Layout.fillHeight: true
             color: "#E6E6E6"
+
+            MouseArea {
+                anchors.fill: parent
+                onPressed: Window.window.startSystemMove()
+            }
 
             ColumnLayout {
                 anchors.fill: parent
@@ -64,29 +94,30 @@ Item {
 
                 Repeater {
                     model: [
-                        { id: "chats", label: "聊" },
-                        { id: "contacts", label: "讯" },
-                        { id: "groups", label: "群" },
-                        { id: "lan", label: "域" }
+                        { id: "chats", icon: "chat", tip: "聊天" },
+                        { id: "contacts", icon: "contacts", tip: "通讯录" },
+                        { id: "groups", icon: "groups", tip: "群组" },
+                        { id: "lan", icon: "lan", tip: "局域网" }
                     ]
                     delegate: Button {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 40
                         Layout.preferredHeight: 40
-                        text: modelData.label
+                        hoverEnabled: true
                         onClicked: {
                             root.showSettings = false
                             root.selected = null
                             Chat.nav = modelData.id
                         }
                         background: Item {}
-                        contentItem: Label {
-                            text: parent.text
-                            font.pixelSize: 16
-                            color: Chat.nav === modelData.id && !root.showSettings ? "#07C160" : "#7A7A7A"
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                        contentItem: NavIcon {
+                            name: modelData.icon
+                            iconSize: 18
+                            iconColor: Chat.nav === modelData.id && !root.showSettings ? "#07C160" : "#7A7A7A"
                         }
+                        ToolTip.visible: hovered
+                        ToolTip.text: modelData.tip
+                        ToolTip.delay: 400
                     }
                 }
 
@@ -96,26 +127,34 @@ Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
-                    text: "设"
-                    onClicked: {
-                        root.showSettings = true
-                        Chat.closeChat()
-                        nameBox.text = Chat.displayName
-                        blockBox.checked = Chat.blockStranger
-                        sendKeyBox.currentIndex = Chat.sendOnEnter ? 0 : 1
-                    }
+                    hoverEnabled: true
+                    onClicked: root.openSettings()
                     background: Rectangle { radius: 16; color: "#D8D8D8" }
-                    contentItem: Label { text: parent.text; color: "#5A5A5A"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    contentItem: NavIcon {
+                        name: "settings"
+                        iconSize: 14
+                        iconColor: root.showSettings ? "#07C160" : "#5A5A5A"
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: "设置"
+                    ToolTip.delay: 400
                 }
                 Button {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
                     Layout.bottomMargin: 14
-                    text: "退"
-                    onClicked: Chat.logout()
+                    hoverEnabled: true
+                    onClicked: Chat.quit()
                     background: Rectangle { radius: 16; color: "#D8D8D8" }
-                    contentItem: Label { text: parent.text; color: "#5A5A5A"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    contentItem: NavIcon {
+                        name: "close"
+                        iconSize: 12
+                        iconColor: "#5A5A5A"
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: "关闭"
+                    ToolTip.delay: 400
                 }
             }
         }
@@ -155,7 +194,7 @@ Item {
                             Button {
                                 Layout.preferredWidth: 28
                                 Layout.preferredHeight: 28
-                                text: "+"
+                                hoverEnabled: true
                                 onClicked: {
                                     if (Chat.nav === "groups") {
                                         root.groupPicked = ({})
@@ -165,6 +204,14 @@ Item {
                                     }
                                 }
                                 background: Rectangle { radius: 4; color: "#EDEDED" }
+                                contentItem: NavIcon {
+                                    name: "add"
+                                    iconSize: 12
+                                    iconColor: "#5A5A5A"
+                                }
+                                ToolTip.visible: hovered
+                                ToolTip.text: Chat.nav === "groups" ? "创建群组" : "添加好友"
+                                ToolTip.delay: 400
                             }
                         }
 
@@ -236,6 +283,12 @@ Item {
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: Chat.sessionId.length === 0
+                        onPressed: Window.window.startSystemMove()
+                    }
 
                     Label {
                         visible: Chat.sessionId.length === 0 && !root.selected
@@ -354,6 +407,10 @@ Item {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 54
                             color: "#F5F5F5"
+                            MouseArea {
+                                anchors.fill: parent
+                                onPressed: Window.window.startSystemMove()
+                            }
                             Label {
                                 anchors.left: parent.left
                                 anchors.leftMargin: 16
@@ -361,6 +418,24 @@ Item {
                                 text: Chat.chatTitle
                                 font.pixelSize: 16
                                 color: "#191919"
+                            }
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                Button {
+                                    text: "语音"
+                                    enabled: Chat.canCall
+                                    onClicked: Chat.startVoiceCall()
+                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
+                                }
+                                Button {
+                                    text: "视频"
+                                    enabled: Chat.canCall
+                                    onClicked: Chat.startVideoCall()
+                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
+                                }
                             }
                             Rectangle {
                                 anchors.bottom: parent.bottom
@@ -458,22 +533,45 @@ Item {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 12
+                                anchors.rightMargin: 12
                                 spacing: 8
                                 Button {
-                                    text: "图片"
+                                    Layout.preferredWidth: 32
+                                    Layout.preferredHeight: 32
+                                    Layout.fillWidth: false
+                                    hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["图片 (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
+                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    contentItem: NavIcon { name: "image"; iconSize: 16; iconColor: "#5A5A5A" }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "图片"
+                                    ToolTip.delay: 400
                                 }
                                 Button {
-                                    text: "视频"
+                                    Layout.preferredWidth: 32
+                                    Layout.preferredHeight: 32
+                                    Layout.fillWidth: false
+                                    hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["视频 (*.mp4 *.mov *.mkv *.avi)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
+                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    contentItem: NavIcon { name: "video"; iconSize: 16; iconColor: "#5A5A5A" }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "视频"
+                                    ToolTip.delay: 400
                                 }
                                 Button {
-                                    text: "文件"
+                                    Layout.preferredWidth: 32
+                                    Layout.preferredHeight: 32
+                                    Layout.fillWidth: false
+                                    hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["所有文件 (*)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
+                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    contentItem: NavIcon { name: "file"; iconSize: 16; iconColor: "#5A5A5A" }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "文件"
+                                    ToolTip.delay: 400
                                 }
+                                Item { Layout.fillWidth: true }
                             }
                             Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: "#E5E5E5" }
                         }
@@ -517,65 +615,111 @@ Item {
         }
 
         Flickable {
+            id: settingsPane
             visible: root.showSettings
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentHeight: settingsCol.implicitHeight + 48
+            contentHeight: Math.max(height, settingsCol.implicitHeight + 48)
             clip: true
+
+            MouseArea {
+                anchors.fill: parent
+                onPressed: Window.window.startSystemMove()
+            }
 
             ColumnLayout {
                 id: settingsCol
-                width: Math.min(560, parent.width - 48)
+                width: Math.min(560, settingsPane.width - 48)
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.topMargin: 24
+                y: Math.max(24, (settingsPane.height - implicitHeight) / 2)
                 spacing: 16
 
                 Label { text: "设置"; font.pixelSize: 22; font.weight: Font.DemiBold; color: "#191919" }
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    Label { text: "名称："; color: "#191919" }
-                    TextField { id: nameBox; Layout.fillWidth: true; Layout.preferredHeight: 36 }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: "屏蔽陌生人消息"; color: "#191919"; Layout.fillWidth: true }
-                    Switch { id: blockBox }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: "发送消息："; color: "#191919" }
+                    columns: 2
+                    columnSpacing: 12
+                    rowSpacing: 16
+
+                    Label { text: "名称："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
+                    TextField {
+                        id: nameBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        font.pixelSize: 14
+                        background: Rectangle { radius: 4; color: "white"; border.color: "#D2D2D7"; border.width: 1 }
+                    }
+
+                    Label { text: "屏蔽陌生人消息"; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
+                    CheckBox {
+                        id: blockBox
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    }
+
+                    Label { text: "发送消息："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
                     ComboBox {
                         id: sendKeyBox
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 36
                         model: ["按 Enter 发送，Shift+Enter 换行", "按 Shift+Enter 发送，Enter 换行"]
                     }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: "网卡："; color: "#191919" }
+
+                    Label { text: "网卡："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
                     ComboBox {
                         id: nicBox
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 36
                         model: Chat.adapters
                         textRole: "title"
-                        Component.onCompleted: {
-                            for (let i = 0; i < Chat.adapters.length; ++i) {
-                                if (Chat.adapters[i].ipv4 === Chat.lanAdapter) {
-                                    currentIndex = i
-                                    break
-                                }
-                            }
-                        }
+                    }
+
+                    Label { text: "音频输入："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
+                    ComboBox {
+                        id: audioInBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        model: Chat.audioInputs
+                        textRole: "title"
+                    }
+
+                    Label { text: "音频输出："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
+                    ComboBox {
+                        id: audioOutBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        model: Chat.audioOutputs
+                        textRole: "title"
+                    }
+
+                    Label { text: "摄像头："; font.pixelSize: 14; color: "#191919"; Layout.alignment: Qt.AlignVCenter }
+                    ComboBox {
+                        id: videoInBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        model: Chat.videoInputs
+                        textRole: "title"
                     }
                 }
-                Label { text: Chat.status; color: "#E35D5D"; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label {
+                    id: settingsStatus
+                    color: "#E35D5D"
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    font.pixelSize: 13
+                }
                 Button {
                     text: "保存"
                     Layout.alignment: Qt.AlignRight
                     onClicked: {
                         const adapter = Chat.adapters.length > nicBox.currentIndex ? Chat.adapters[nicBox.currentIndex].ipv4 : ""
-                        Chat.saveSettings(nameBox.text, blockBox.checked, sendKeyBox.currentIndex === 0, adapter)
+                        const audioIn = Chat.audioInputs.length > audioInBox.currentIndex ? Chat.audioInputs[audioInBox.currentIndex].id : ""
+                        const audioOut = Chat.audioOutputs.length > audioOutBox.currentIndex ? Chat.audioOutputs[audioOutBox.currentIndex].id : ""
+                        const videoIn = Chat.videoInputs.length > videoInBox.currentIndex ? Chat.videoInputs[videoInBox.currentIndex].id : ""
+                        if (Chat.saveSettings(nameBox.text, blockBox.checked, sendKeyBox.currentIndex === 0, adapter, audioIn, audioOut, videoIn)) {
+                            settingsStatus.text = ""
+                        } else {
+                            settingsStatus.text = Chat.lastError
+                        }
                     }
                     background: Rectangle { radius: 4; color: "#07C160"; implicitWidth: 88; implicitHeight: 36 }
                     contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

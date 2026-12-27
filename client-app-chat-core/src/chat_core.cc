@@ -515,30 +515,37 @@ int ChatCore::Deinit() {
   ClientCoreSetStreamHandler(nullptr, nullptr);
   ClientCoreSetMediaHandler(nullptr, nullptr);
   ClientCoreSetMediaProgressHandler(nullptr, nullptr);
-  std::lock_guard<std::mutex> lock(mu_);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    logged_in_ = false;
+    call_fn_ = nullptr;
+    call_user_ = nullptr;
+    stream_fn_ = nullptr;
+    stream_user_ = nullptr;
+  }
   int result = 0;
+  std::string stop_error;
   if (ClientCoreDeinit() != 0) {
     char buffer[512];
     if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
-      result = Fail(buffer);
+      stop_error = buffer;
     } else {
-      result = Fail("停止客户端失败");
+      stop_error = "停止客户端失败";
     }
+    result = 1;
   }
+  std::lock_guard<std::mutex> lock(mu_);
   AccountDb::GetInstance().Close();
   BaseDb::GetInstance().Close();
-  logged_in_ = false;
   client_id_.clear();
   display_name_.clear();
   account_dir_.clear();
   db_dir_.clear();
   incoming_media_.clear();
-  call_fn_ = nullptr;
-  call_user_ = nullptr;
-  stream_fn_ = nullptr;
-  stream_user_ = nullptr;
   if (result == 0) {
     ClearError();
+  } else {
+    Fail(stop_error);
   }
   return result;
 }
