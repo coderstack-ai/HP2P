@@ -20,6 +20,7 @@ Item {
         case "image": return "\uE8B9"
         case "video": return "\uE714"
         case "file": return "\uE8A5"
+        case "phone": return "\uE717"
         default: return "\uE8BD"
         }
     }
@@ -135,6 +136,16 @@ Item {
                 ctx.lineTo(cx + s, cy + s * 0.55)
                 ctx.lineTo(cx + s * 0.45, cy + s * 0.25)
                 ctx.closePath()
+                ctx.stroke()
+            } else if (root.name === "phone") {
+                ctx.beginPath()
+                ctx.moveTo(cx - s * 0.85, cy - s * 0.15)
+                ctx.quadraticCurveTo(cx - s * 0.95, cy - s * 0.85, cx - s * 0.25, cy - s * 0.95)
+                ctx.quadraticCurveTo(cx + s * 0.05, cy - s * 0.55, cx - s * 0.15, cy - s * 0.25)
+                ctx.quadraticCurveTo(cx + s * 0.15, cy + s * 0.15, cx + s * 0.55, cy + s * 0.05)
+                ctx.quadraticCurveTo(cx + s * 0.95, cy + s * 0.25, cx + s * 0.85, cy + s * 0.85)
+                ctx.quadraticCurveTo(cx + s * 0.15, cy + s * 1.05, cx - s * 0.35, cy + s * 0.55)
+                ctx.quadraticCurveTo(cx - s * 0.85, cy + s * 0.15, cx - s * 0.85, cy - s * 0.15)
                 ctx.stroke()
             } else if (root.name === "file") {
                 ctx.beginPath()

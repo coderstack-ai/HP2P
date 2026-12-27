@@ -10,6 +10,8 @@
 #include <QTimer>
 #include <QVariantList>
 
+class QSystemTrayIcon;
+
 #include <memory>
 #include <thread>
 
@@ -100,6 +102,8 @@ public:
   Q_INVOKABLE bool init();
   Q_INVOKABLE void login(const QString &server, const QString &account);
   Q_INVOKABLE void logout();
+  Q_INVOKABLE void hideToTray();
+  Q_INVOKABLE void restoreFromTray();
   Q_INVOKABLE void quit();
   Q_INVOKABLE void refresh();
   Q_INVOKABLE void refreshSettings();
@@ -164,6 +168,8 @@ private:
   void endCall(bool notify_peer, const QString &status,
                const QString &action = QStringLiteral("hangup"));
   void hideCallLater();
+  void ensureTray();
+  void setMainWindowVisible(bool visible);
   void sendCallSignal(const QString &action);
   void replyBusy(const QString &account_id, const QString &call_id,
                  const QString &media);
@@ -175,6 +181,7 @@ private:
   bool logged_in_ = false;
   bool logging_in_ = false;
   bool quitting_ = false;
+  QSystemTrayIcon *tray_ = nullptr;
   bool send_on_enter_ = true;
   bool block_stranger_ = false;
   QString account_;

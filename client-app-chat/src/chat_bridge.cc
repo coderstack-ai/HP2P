@@ -9,12 +9,22 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QFont>
+#include <QAction>
+#include <QApplication>
+#include <QColor>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QMediaDevices>
+#include <QMenu>
 #include <QMetaObject>
+#include <QPainter>
+#include <QPixmap>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QSystemTrayIcon>
 #include <QUrl>
 #include <QUuid>
 #include <QVariantMap>
@@ -171,6 +181,9 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent) {
 }
 
 ChatBridge::~ChatBridge() {
+  if (tray_ != nullptr) {
+    tray_->hide();
+  }
   if (login_thread_.joinable()) {
     login_thread_.join();
   }
@@ -356,19 +369,86 @@ void ChatBridge::logout() {
   init();
 }
 
+void ChatBridge::ensureTray() {
+  if (tray_ != nullptr || mobile()) {
+    return;
+  }
+  QPixmap pixmap(32, 32);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(QColor(QStringLiteral("#07C160")));
+  painter.drawRoundedRect(0, 0, 32, 32, 6, 6);
+  painter.setPen(Qt::white);
+  QFont font = painter.font();
+  font.setPixelSize(18);
+  font.setBold(true);
+  painter.setFont(font);
+  painter.drawText(pixmap.rect(), Qt::AlignCenter, QStringLiteral("H"));
+  painter.end();
+
+  tray_ = new QSystemTrayIcon(QIcon(pixmap), this);
+  tray_->setToolTip(QStringLiteral("HP2PChat"));
+  auto *menu = new QMenu();
+  auto *open_action = menu->addAction(QStringLiteral("打开"));
+  auto *exit_action = menu->addAction(QStringLiteral("退出"));
+  tray_->setContextMenu(menu);
+  connect(open_action, &QAction::triggered, this, &ChatBridge::restoreFromTray);
+  connect(exit_action, &QAction::triggered, this, &ChatBridge::quit);
+  connect(tray_, &QSystemTrayIcon::activated, this,
+          [this](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger ||
+                reason == QSystemTrayIcon::DoubleClick) {
+              restoreFromTray();
+            }
+          });
+}
+
+void ChatBridge::setMainWindowVisible(bool visible) {
+  const auto windows = QGuiApplication::topLevelWindows();
+  for (QWindow *window : windows) {
+    if (qobject_cast<QQuickWindow *>(window) == nullptr) {
+      continue;
+    }
+    if (visible) {
+      window->showNormal();
+      window->raise();
+      window->requestActivate();
+    } else {
+      window->showMinimized();
+    }
+  }
+}
+
+void ChatBridge::hideToTray() {
+  if (mobile() || !logged_in_) {
+    quit();
+    return;
+  }
+  ensureTray();
+  setMainWindowVisible(false);
+  if (tray_ != nullptr) {
+    tray_->setVisible(true);
+    tray_->show();
+  }
+}
+
+void ChatBridge::restoreFromTray() {
+  if (tray_ != nullptr) {
+    tray_->hide();
+  }
+  setMainWindowVisible(true);
+}
+
 void ChatBridge::quit() {
   if (quitting_) {
     return;
   }
   quitting_ = true;
-
-  const auto windows = QGuiApplication::topLevelWindows();
-  for (QWindow *window : windows) {
-    if (window != nullptr) {
-      window->hide();
-    }
+  if (tray_ != nullptr) {
+    tray_->hide();
   }
-
   StartExitWatchdog();
   endCall(false, {});
   unbindCallHandlers();
@@ -640,13 +720,14 @@ bool ChatBridge::sendText(const QString &body) {
   if (session_id_.isEmpty() || text.isEmpty()) {
     return false;
   }
-  if (ChatCoreSendMessage(session_id_.toUtf8().constData(),
-                          text.toUtf8().constData()) != 0) {
+  const int rc = ChatCoreSendMessage(session_id_.toUtf8().constData(),
+                                     text.toUtf8().constData());
+  refreshMessages();
+  refreshItems();
+  if (rc != 0) {
     setError(coreError());
     return false;
   }
-  refreshMessages();
-  refreshItems();
   return true;
 }
 

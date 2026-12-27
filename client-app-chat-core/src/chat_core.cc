@@ -8,8 +8,8 @@
 #include "json.hpp"
 
 #include <chrono>
-#include <ctime>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -162,9 +162,7 @@ void ChatCore::MediaProgressCallback(const char *account_id, const char *kind, c
   GetInstance().OnMediaProgress(account_id, kind, name, received, total);
 }
 
-std::string ChatCore::MediaKey(const std::string &sender, const std::string &kind, const std::string &name) const {
-  return sender + "\n" + kind + "\n" + name;
-}
+std::string ChatCore::MediaKey(const std::string &sender, const std::string &kind, const std::string &name) const { return sender + "\n" + kind + "\n" + name; }
 
 std::string ChatCore::MediaBody(const std::string &kind, const std::string &name, const std::string &path, int progress, bool receiving) const {
   nlohmann::json media;
@@ -328,9 +326,7 @@ void ChatCore::OnStream(const char *account_id, int kind, const std::uint8_t *da
   }
 }
 
-void ChatCore::StreamCallback(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size, void *) {
-  GetInstance().OnStream(account_id, kind, data, size);
-}
+void ChatCore::StreamCallback(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size, void *) { GetInstance().OnStream(account_id, kind, data, size); }
 
 void ChatCore::OnMediaProgress(const char *account_id, const char *kind, const char *name, std::uint32_t received, std::uint32_t total) {
   if (account_id == nullptr || kind == nullptr || name == nullptr || total == 0) {
@@ -1094,12 +1090,9 @@ int ChatCore::SendStoredMedia(const char *session_id, const std::string &filenam
     return Fail("文件内容为空");
   }
   const std::string kind = FileKind(filename);
-  const std::uint64_t max_bytes =
-      (kind == "video" || kind == "file") ? 1ull * 1024 * 1024 * 1024
-                                          : 60ull * 1024 * 1024;
+  const std::uint64_t max_bytes = (kind == "video" || kind == "file") ? 1ull * 1024 * 1024 * 1024 : 60ull * 1024 * 1024;
   if (bytes.size() > max_bytes) {
-    LOG_ERROR("send stored media failed: file too large kind={} bytes={}", kind,
-              bytes.size());
+    LOG_ERROR("send stored media failed: file too large kind={} bytes={}", kind, bytes.size());
     return Fail("文件过大");
   }
   std::string local_path;

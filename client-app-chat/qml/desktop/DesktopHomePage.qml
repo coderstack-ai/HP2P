@@ -21,9 +21,13 @@ Item {
     }
 
     function sendCurrent() {
-        if (Chat.sendText(inputBox.text)) {
-            inputBox.text = ""
+        const body = inputBox.text
+        if (body.trim().length === 0) {
+            return
         }
+        Chat.sendText(body)
+        inputBox.clear()
+        Qt.callLater(function() { inputBox.clear() })
     }
 
     function indexByValue(list, key, value) {
@@ -145,7 +149,7 @@ Item {
                     Layout.preferredHeight: 32
                     Layout.bottomMargin: 14
                     hoverEnabled: true
-                    onClicked: Chat.quit()
+                    onClicked: Chat.hideToTray()
                     background: Rectangle { radius: 16; color: "#D8D8D8" }
                     contentItem: NavIcon {
                         name: "close"
@@ -419,24 +423,6 @@ Item {
                                 font.pixelSize: 16
                                 color: "#191919"
                             }
-                            Row {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 16
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8
-                                Button {
-                                    text: "语音"
-                                    enabled: Chat.canCall
-                                    onClicked: Chat.startVoiceCall()
-                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
-                                }
-                                Button {
-                                    text: "视频"
-                                    enabled: Chat.canCall
-                                    onClicked: Chat.startVideoCall()
-                                    background: Rectangle { radius: 4; color: "#E9E9E9"; implicitWidth: 56; implicitHeight: 28 }
-                                }
-                            }
                             Rectangle {
                                 anchors.bottom: parent.bottom
                                 width: parent.width
@@ -529,7 +515,13 @@ Item {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 44
-                            color: "#F5F5F5"
+                            color: "#E6E6E6"
+                            Rectangle {
+                                anchors.top: parent.top
+                                width: parent.width
+                                height: 1
+                                color: "#D8D8D8"
+                            }
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 12
@@ -541,7 +533,7 @@ Item {
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["图片 (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    background: Rectangle { radius: 4; color: "#F5F5F5" }
                                     contentItem: NavIcon { name: "image"; iconSize: 16; iconColor: "#5A5A5A" }
                                     ToolTip.visible: hovered
                                     ToolTip.text: "图片"
@@ -553,7 +545,7 @@ Item {
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["视频 (*.mp4 *.mov *.mkv *.avi)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    background: Rectangle { radius: 4; color: "#F5F5F5" }
                                     contentItem: NavIcon { name: "video"; iconSize: 16; iconColor: "#5A5A5A" }
                                     ToolTip.visible: hovered
                                     ToolTip.text: "视频"
@@ -565,15 +557,48 @@ Item {
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["所有文件 (*)"]; fileDialog.open() }
-                                    background: Rectangle { radius: 4; color: "#E9E9E9" }
+                                    background: Rectangle { radius: 4; color: "#F5F5F5" }
                                     contentItem: NavIcon { name: "file"; iconSize: 16; iconColor: "#5A5A5A" }
                                     ToolTip.visible: hovered
                                     ToolTip.text: "文件"
                                     ToolTip.delay: 400
                                 }
                                 Item { Layout.fillWidth: true }
+                                Button {
+                                    Layout.preferredWidth: 32
+                                    Layout.preferredHeight: 32
+                                    Layout.fillWidth: false
+                                    enabled: Chat.canCall
+                                    hoverEnabled: true
+                                    onClicked: Chat.startVoiceCall()
+                                    background: Rectangle { radius: 4; color: parent.enabled ? "#F5F5F5" : "#EEEEEE" }
+                                    contentItem: NavIcon {
+                                        name: "phone"
+                                        iconSize: 16
+                                        iconColor: parent.enabled ? "#5A5A5A" : "#B0B0B0"
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "语音通话"
+                                    ToolTip.delay: 400
+                                }
+                                Button {
+                                    Layout.preferredWidth: 32
+                                    Layout.preferredHeight: 32
+                                    Layout.fillWidth: false
+                                    enabled: Chat.canCall
+                                    hoverEnabled: true
+                                    onClicked: Chat.startVideoCall()
+                                    background: Rectangle { radius: 4; color: parent.enabled ? "#F5F5F5" : "#EEEEEE" }
+                                    contentItem: NavIcon {
+                                        name: "video"
+                                        iconSize: 16
+                                        iconColor: parent.enabled ? "#5A5A5A" : "#B0B0B0"
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "视频通话"
+                                    ToolTip.delay: 400
+                                }
                             }
-                            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: "#E5E5E5" }
                         }
 
                         TextArea {
@@ -582,7 +607,7 @@ Item {
                             Layout.preferredHeight: 120
                             wrapMode: TextEdit.Wrap
                             font.pixelSize: 14
-                            background: Rectangle { color: "#F5F5F5" }
+                            background: Rectangle { color: "#F7F7F7" }
                             Keys.onPressed: function(event) {
                                 const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                                 if (!enter) {
@@ -596,9 +621,10 @@ Item {
                             }
                         }
 
-                        Item {
+                        Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 42
+                            color: "#F7F7F7"
                             Button {
                                 anchors.right: parent.right
                                 anchors.rightMargin: 12
@@ -721,8 +747,6 @@ Item {
                             settingsStatus.text = Chat.lastError
                         }
                     }
-                    background: Rectangle { radius: 4; color: "#07C160"; implicitWidth: 88; implicitHeight: 36 }
-                    contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
             }
         }

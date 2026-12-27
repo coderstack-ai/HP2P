@@ -14,6 +14,11 @@ ApplicationWindow {
     flags: Chat.mobile ? Qt.Window : (Qt.Window | Qt.FramelessWindowHint)
 
     onClosing: function(close) {
+        if (Chat.loggedIn && !Chat.mobile) {
+            close.accepted = false
+            Chat.hideToTray()
+            return
+        }
         close.accepted = true
         Chat.quit()
     }

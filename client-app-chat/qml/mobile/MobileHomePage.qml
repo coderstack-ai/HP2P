@@ -10,9 +10,13 @@ Item {
     property var groupPicked: ({})
 
     function sendCurrent() {
-        if (Chat.sendText(inputBox.text)) {
-            inputBox.text = ""
+        const body = inputBox.text
+        if (body.trim().length === 0) {
+            return
         }
+        Chat.sendText(body)
+        inputBox.clear()
+        Qt.callLater(function() { inputBox.clear() })
     }
 
     FileDialog {

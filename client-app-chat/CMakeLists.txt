@@ -2,7 +2,7 @@ if(NOT Qt6_DIR AND WIN32 AND EXISTS "D:/ProgramData/Qt/6.12.1/mingw_64")
   list(PREPEND CMAKE_PREFIX_PATH "D:/ProgramData/Qt/6.12.1/mingw_64")
 endif()
 
-find_package(Qt6 QUIET COMPONENTS Core Gui Qml Quick QuickControls2 QuickDialogs2 Multimedia)
+find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QuickDialogs2 Multimedia)
 if(NOT Qt6_FOUND)
   message(STATUS "未找到 Qt 6，跳过 client-app-chat")
   return()
@@ -40,6 +40,7 @@ target_link_libraries(client-app-chat PRIVATE
   client-app-chat-core
   Qt6::Core
   Qt6::Gui
+  Qt6::Widgets
   Qt6::Qml
   Qt6::Quick
   Qt6::QuickControls2
@@ -50,6 +51,7 @@ if(WIN32)
   set_target_properties(client-app-chat PROPERTIES
     OUTPUT_NAME HP2PChat
     WIN32_EXECUTABLE TRUE)
+  target_link_libraries(client-app-chat PRIVATE dwmapi gdi32)
 endif()
 
 if(APPLE)
