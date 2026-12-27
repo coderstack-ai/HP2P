@@ -182,7 +182,7 @@ public static class ChatCore
 
     public static string GetAccountSetting(string key)
     {
-        var buffer = new byte[256];
+        var buffer = new byte[1024];
         if (Native.ChatCoreGetAccountSetting(key, buffer, buffer.Length) != 0)
         {
             throw new InvalidOperationException(LastError());
@@ -543,6 +543,77 @@ public static class ChatCore
         }
     }
 
+    public static string GetSessionObj(string sessionId)
+    {
+        var buffer = new byte[32];
+        if (Native.ChatCoreGetSessionObj(sessionId, buffer, buffer.Length) != 0)
+        {
+            throw new InvalidOperationException(LastError());
+        }
+        var length = Array.IndexOf(buffer, (byte)0);
+        if (length < 0)
+        {
+            length = buffer.Length;
+        }
+        return Encoding.UTF8.GetString(buffer, 0, length);
+    }
+
+    public static void SendCallSignal(string sessionId, string action, string callId, string media)
+    {
+        if (Native.ChatCoreSendCallSignal(sessionId, action, callId, media) != 0)
+        {
+            throw new InvalidOperationException(LastError());
+        }
+    }
+
+    public static bool SendStream(string accountId, int kind, byte[] data)
+    {
+        return Native.ChatCoreSendStream(accountId, kind, data, (uint)data.Length) == 0;
+    }
+
+    public static void SetCallListening(bool enabled)
+    {
+        if (enabled)
+        {
+            _callNative ??= OnNativeCall;
+            _streamNative ??= OnNativeStream;
+            if (Native.ChatCoreSetCallHandler(_callNative, IntPtr.Zero) != 0 ||
+                Native.ChatCoreSetStreamHandler(_streamNative, IntPtr.Zero) != 0)
+            {
+                throw new InvalidOperationException(LastError());
+            }
+            return;
+        }
+
+        Native.ChatCoreSetCallHandler(null, IntPtr.Zero);
+        Native.ChatCoreSetStreamHandler(null, IntPtr.Zero);
+    }
+
+    public static event Action<string, string, string, string>? CallReceived;
+    public static event Action<string, int, byte[]>? StreamReceived;
+
+    private static Native.ChatCoreCallFn? _callNative;
+    private static Native.ChatCoreStreamFn? _streamNative;
+
+    private static void OnNativeCall(IntPtr accountId, IntPtr action, IntPtr callId, IntPtr media, IntPtr user)
+    {
+        CallReceived?.Invoke(Utf8(accountId), Utf8(action), Utf8(callId), Utf8(media));
+    }
+
+    private static void OnNativeStream(IntPtr accountId, int kind, IntPtr data, uint size, IntPtr user)
+    {
+        if (data == IntPtr.Zero || size == 0 || size > 1024 * 1024)
+        {
+            return;
+        }
+        var copy = new byte[size];
+        Marshal.Copy(data, copy, 0, (int)size);
+        StreamReceived?.Invoke(Utf8(accountId), kind, copy);
+    }
+
+    private static string Utf8(IntPtr value) =>
+        value == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(value) ?? "";
+
     public static string LastError()
     {
         var buffer = new byte[512];
@@ -672,6 +743,35 @@ public static class ChatCore
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreDeleteGroup(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string groupId);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreGetSessionObj(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
+            byte[] obj, int capacity);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreSendCallSignal(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string action,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string callId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string media);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreSendStream(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string accountId,
+            int kind, byte[] data, uint size);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void ChatCoreCallFn(IntPtr accountId, IntPtr action, IntPtr callId, IntPtr media, IntPtr user);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void ChatCoreStreamFn(IntPtr accountId, int kind, IntPtr data, uint size, IntPtr user);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreSetCallHandler(ChatCoreCallFn? fn, IntPtr user);
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatCoreSetStreamHandler(ChatCoreStreamFn? fn, IntPtr user);
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatCoreLastError(byte[] buffer, int capacity);

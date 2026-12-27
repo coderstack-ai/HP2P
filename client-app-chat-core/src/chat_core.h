@@ -44,6 +44,13 @@ public:
   int GetGroups(ChatGroup *items, int capacity, int *total);
   int SetGroupTitle(const char *group_id, const char *title);
   int DeleteGroup(const char *group_id);
+  int SetCallHandler(ChatCoreCallFn fn, void *user);
+  int SetStreamHandler(ChatCoreStreamFn fn, void *user);
+  int GetSessionObj(const char *session_id, char *obj, int capacity);
+  int SendCallSignal(const char *session_id, const char *action,
+                     const char *call_id, const char *media);
+  int SendStream(const char *account_id, int kind, const std::uint8_t *data,
+                 std::uint32_t size);
   int LastError(char *buffer, int capacity);
 
 private:
@@ -63,6 +70,12 @@ private:
   static void MediaProgressCallback(const char *account_id, const char *kind,
                                     const char *name, std::uint32_t received,
                                     std::uint32_t total, void *user);
+  void OnStream(const char *account_id, int kind, const std::uint8_t *data,
+                std::uint32_t size);
+  static void StreamCallback(const char *account_id, int kind,
+                             const std::uint8_t *data, std::uint32_t size,
+                             void *user);
+  bool HandleCallSignal(const std::string &sender, const std::string &body);
   std::string MediaBody(const std::string &kind, const std::string &name,
                         const std::string &path, int progress,
                         bool receiving) const;
@@ -114,6 +127,10 @@ private:
   std::string account_dir_;
   bool logged_in_ = false;
   std::unordered_map<std::string, IncomingMedia> incoming_media_;
+  ChatCoreCallFn call_fn_ = nullptr;
+  void *call_user_ = nullptr;
+  ChatCoreStreamFn stream_fn_ = nullptr;
+  void *stream_user_ = nullptr;
 };
 
 #endif

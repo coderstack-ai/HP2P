@@ -12,6 +12,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
@@ -23,10 +24,21 @@
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <OpenSslBin Condition="'$(OpenSslBin)' == '' and Exists('$(MSBuildProjectDirectory)\..\install\libssl-3-x64.dll')">$(MSBuildProjectDirectory)\..\install</OpenSslBin>
+    <OpenSslBin Condition="'$(OpenSslBin)' == '' and '$(OPENSSL_ROOT_DIR)' != '' and Exists('$(OPENSSL_ROOT_DIR)\bin\libssl-3-x64.dll')">$(OPENSSL_ROOT_DIR)\bin</OpenSslBin>
+    <OpenSslBin Condition="'$(OpenSslBin)' == '' and Exists('D:\Program Files\OpenSSL-Win64\bin\libssl-3-x64.dll')">D:\Program Files\OpenSSL-Win64\bin</OpenSslBin>
+    <OpenSslBin Condition="'$(OpenSslBin)' == '' and Exists('C:\Program Files\OpenSSL-Win64\bin\libssl-3-x64.dll')">C:\Program Files\OpenSSL-Win64\bin</OpenSslBin>
+  </PropertyGroup>
+
   <Target Name="CopyChatCore" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildProjectDirectory)\..\install\client-app-chat-core.dll"
           DestinationFolder="$(OutputPath)"
           SkipUnchangedFiles="true"
           Condition="Exists('$(MSBuildProjectDirectory)\..\install\client-app-chat-core.dll')" />
+    <Copy SourceFiles="$(OpenSslBin)\libssl-3-x64.dll;$(OpenSslBin)\libcrypto-3-x64.dll"
+          DestinationFolder="$(OutputPath)"
+          SkipUnchangedFiles="true"
+          Condition="'$(OpenSslBin)' != '' and Exists('$(OpenSslBin)\libssl-3-x64.dll') and Exists('$(OpenSslBin)\libcrypto-3-x64.dll')" />
   </Target>
 </Project>

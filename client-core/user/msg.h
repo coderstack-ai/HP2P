@@ -16,6 +16,7 @@ class QuicConn;
 
 // 管理消息发送。每个远程用户一条 QUIC 连接，按用户 ID 区分。
 // 优先走已建立的 QUIC，然后局域网、IPv6、UDP 打洞；UDP 打洞失败后再尝试 TCP 打洞。
+// 打洞只负责打通通道，文本、图片、视频、文件和实时流都走 QUIC。
 class Msg {
 public:
   static Msg &GetInstance();
@@ -66,6 +67,8 @@ private:
                                           unsigned short port);
   void OnWanPacket(const std::string &ip, unsigned short port,
                    const std::string &bytes);
+  void OnWanTcpPacket(const std::string &ip, unsigned short port,
+                      const std::string &bytes);
   void OnTcpPacket(const std::string &ip, unsigned short port,
                    const std::string &bytes);
   bool EnsureQuic(const std::string &account_id, std::string *via,
@@ -83,7 +86,7 @@ private:
   bool PunchTcpAndWait(const PeerInfo &info);
   bool FindTcp(const std::string &account_id, std::string *ip,
                unsigned short *port);
-  bool SendTcp(const std::string &account_id, const std::string &payload);
+  void DropQuic(const std::string &account_id);
   void OnQuicAccepted(std::shared_ptr<QuicConn> conn);
   void PumpQuic();
   void Deliver(const std::string &payload);

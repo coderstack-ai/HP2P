@@ -1,6 +1,7 @@
 #include "quic.h"
 
 #include "logger.h"
+#include "tcp_client.h"
 #include "udp_client.h"
 
 #include <openssl/bio.h>
@@ -44,7 +45,15 @@ namespace {
 
 constexpr auto kConnectTimeout = std::chrono::seconds(3);
 constexpr auto kSendTimeout = std::chrono::seconds(5);
-constexpr std::size_t kMaxMediaBytes = 64 * 1024 * 1024;
+constexpr std::size_t kMaxImageBytes = 64 * 1024 * 1024;
+constexpr std::size_t kMaxMediaBytes = 1ull * 1024 * 1024 * 1024;
+constexpr std::size_t kMaxControlBytes = 64 * 1024 * 1024;
+constexpr std::size_t kMaxRealtimeBytes = 1024 * 1024;
+constexpr std::size_t kMediaBytesPerSecond = 256 * 1024;
+
+std::size_t MaxMediaBytes(const std::string &kind) {
+  return (kind == "video" || kind == "file") ? kMaxMediaBytes : kMaxImageBytes;
+}
 constexpr unsigned char kAlpn[] = {6, 'h', 'p', '2', 'p', '/', '1'};
 constexpr unsigned short kMinPort = 10000;
 constexpr unsigned short kMaxPort = 20000;
@@ -737,8 +746,11 @@ bool QuicConn::Connect(const std::string &account_id, const std::string &ip,
 }
 
 bool QuicConn::ConnectPunched(const std::string &account_id,
-                              const std::string &ip, unsigned short port) {
-  return StartClient(account_id, ip, port, "UDP", PeerIsIpv6(ip)) && WaitReady();
+                              const std::string &ip, unsigned short port,
+                              const std::string &via) {
+  return StartClient(account_id, ip, port, via.empty() ? "UDP" : via,
+                     PeerIsIpv6(ip)) &&
+         WaitReady();
 }
 
 bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
@@ -755,7 +767,7 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
     }
   }
 
-  const bool wan = via == "UDP";
+  const bool wan = via == "UDP" || via == "TCP";
   std::unique_ptr<QuicUdpClient> udp;
   if (!wan) {
     udp = std::make_unique<QuicUdpClient>();
@@ -789,7 +801,12 @@ bool QuicConn::StartClient(const std::string &account_id, const std::string &ip,
     return false;
   }
   QuicUdpClient *udp_ptr = udp.get();
-  if (wan) {
+  if (via == "TCP") {
+    SetPunchSend(bio, [](const std::string &peer_ip, unsigned short peer_port,
+                         const std::string &bytes) {
+      TcpClient::GetInstance().PunchTo(peer_ip, peer_port, bytes);
+    });
+  } else if (wan) {
     SetPunchSend(bio, [](const std::string &peer_ip, unsigned short peer_port,
                          const std::string &bytes) {
       UdpClient::GetInstance().SendTo(peer_ip, peer_port, bytes);
@@ -874,14 +891,34 @@ void QuicConn::AttachAccepted(SSL *ssl, const std::string &ip,
 
 bool QuicConn::Ready() const {
   std::lock_guard<std::mutex> lock(mu_);
-  return identified_ && ssl_ != nullptr;
+  if (closed_ || !identified_ || ssl_ == nullptr) {
+    return false;
+  }
+  SSL_CONN_CLOSE_INFO info{};
+  return SSL_get_conn_close_info(ssl_, &info, sizeof(info)) == 0;
+}
+
+bool QuicConn::Closed() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (closed_) {
+    return true;
+  }
+  if (ssl_ == nullptr) {
+    return false;
+  }
+  SSL_CONN_CLOSE_INFO info{};
+  return SSL_get_conn_close_info(ssl_, &info, sizeof(info)) != 0;
 }
 
 const std::string &QuicConn::AccountId() const { return account_id_; }
 
 const std::string &QuicConn::Via() const { return via_; }
 
-bool QuicConn::UsesPunch() const { return via_ == "UDP"; }
+const std::string &QuicConn::PeerIp() const { return peer_ip_; }
+
+unsigned short QuicConn::PeerPort() const { return peer_port_; }
+
+bool QuicConn::UsesPunch() const { return via_ == "UDP" || via_ == "TCP"; }
 
 bool QuicConn::MatchesPeer(const std::string &ip, unsigned short port) const {
   std::lock_guard<std::mutex> lock(mu_);
@@ -936,24 +973,64 @@ bool QuicConn::SendAppMessage(const std::string &payload) {
 
 bool QuicConn::SendMedia(const std::string &kind, const std::string &name,
                          const std::string &bytes) {
-  if (bytes.size() > kMaxMediaBytes) {
+  if (bytes.size() > MaxMediaBytes(kind)) {
+    LOG_ERROR("quic media too large {} kind={} bytes={}", account_id_, kind,
+              bytes.size());
     return false;
   }
-  std::lock_guard<std::mutex> lock(mu_);
-  if (!identified_ || ssl_ == nullptr) {
-    return false;
+  SSL *stream = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    SSL_CONN_CLOSE_INFO info{};
+    if (closed_ || !identified_ || ssl_ == nullptr ||
+        SSL_get_conn_close_info(ssl_, &info, sizeof(info)) != 0) {
+      LOG_ERROR("quic media not ready {} identified={} closed={}", account_id_,
+                identified_, closed_);
+      return false;
+    }
+    stream = SSL_new_stream(ssl_, SSL_STREAM_FLAG_UNI);
+    if (stream == nullptr) {
+      LOG_ERROR("quic media stream {} err={}", account_id_,
+                ERR_error_string(ERR_get_error(), nullptr));
+      return false;
+    }
+    SSL_set_blocking_mode(stream, 0);
+    Stream media;
+    media.ssl = stream;
+    media.outgoing = "MEDIA\n" + kind + "\n" + name + "\n" +
+                     std::to_string(bytes.size()) + "\n" + bytes;
+    media_out_.push_back(std::move(media));
   }
-  SSL *stream = SSL_new_stream(ssl_, SSL_STREAM_FLAG_UNI);
-  if (stream == nullptr) {
-    return false;
+  const auto wait_seconds =
+      30 + static_cast<int>(bytes.size() / kMediaBytesPerSecond);
+  const auto deadline =
+      std::chrono::steady_clock::now() +
+      std::chrono::seconds(wait_seconds > 7200 ? 7200 : wait_seconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    Pump();
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      SSL_CONN_CLOSE_INFO info{};
+      if (closed_ || !identified_ || ssl_ == nullptr ||
+          SSL_get_conn_close_info(ssl_, &info, sizeof(info)) != 0) {
+        LOG_ERROR("quic media closed {}", account_id_);
+        return false;
+      }
+      bool found = false;
+      for (const auto &media : media_out_) {
+        if (media.ssl == stream) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return true;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
-  SSL_set_blocking_mode(stream, 0);
-  Stream media;
-  media.ssl = stream;
-  media.outgoing = "MEDIA\n" + kind + "\n" + name + "\n" +
-                   std::to_string(bytes.size()) + "\n" + bytes;
-  media_out_.push_back(std::move(media));
-  return true;
+  LOG_ERROR("quic media timeout {} bytes={}", account_id_, bytes.size());
+  return false;
 }
 
 bool QuicConn::SendRealtime(int kind, const std::uint8_t *data,
@@ -1031,16 +1108,15 @@ void QuicConn::Drive() {
     WriteAll(video_);
   }
   for (auto &media : media_out_) {
-    if (WriteAll(media) && media.written == media.outgoing.size()) {
+    if (!media.concluded && WriteAll(media) && media.outgoing.empty()) {
       SSL_stream_conclude(media.ssl, 0);
+      media.concluded = true;
     }
   }
   media_out_.erase(
       std::remove_if(media_out_.begin(), media_out_.end(),
                      [](const Stream &media) {
-                       return media.ssl != nullptr &&
-                              media.written == media.outgoing.size() &&
-                              media.outgoing.size() > 0 &&
+                       return media.ssl != nullptr && media.concluded &&
                               SSL_get_stream_write_state(media.ssl) ==
                                   SSL_STREAM_STATE_FINISHED;
                      }),
@@ -1086,7 +1162,7 @@ void QuicConn::DriveStream(Stream &stream, bool control) {
   if (control) {
     while (stream.incoming.size() >= 4) {
       const std::uint32_t size = ReadBe32(stream.incoming.data());
-      if (size == 0 || size > kMaxMediaBytes) {
+      if (size == 0 || size > kMaxControlBytes) {
         stream.incoming.clear();
         return;
       }
@@ -1162,13 +1238,13 @@ void QuicConn::HandleMedia(Stream &stream) {
       return;
     }
     const unsigned long long total = std::strtoull(size_text.c_str(), nullptr, 10);
-    if (total == 0 || total > kMaxMediaBytes) {
-      stream.incoming.clear();
-      return;
-    }
     stream.media_kind = stream.incoming.substr(0, kind_end);
     stream.media_name =
         stream.incoming.substr(kind_end + 1, name_end - kind_end - 1);
+    if (total == 0 || total > MaxMediaBytes(stream.media_kind)) {
+      stream.incoming.clear();
+      return;
+    }
     stream.media_total = static_cast<std::uint32_t>(total);
     stream.media_payload_at = size_end + 1;
     stream.media_started = true;
@@ -1237,7 +1313,11 @@ void QuicConn::HandleMedia(Stream &stream) {
 void QuicConn::HandleRealtime(Stream &stream, int kind) {
   while (stream.incoming.size() >= 4) {
     const std::uint32_t size = ReadBe32(stream.incoming.data());
-    if (size == 0 || stream.incoming.size() < 4 + size) {
+    if (size == 0 || size > kMaxRealtimeBytes) {
+      stream.incoming.clear();
+      return;
+    }
+    if (stream.incoming.size() < 4 + size) {
       return;
     }
     if (identified_) {
@@ -1274,6 +1354,7 @@ void QuicConn::Close() {
     bio_ = nullptr;
     identified_ = false;
     handshake_done_ = false;
+    closed_ = true;
     media_out_.clear();
     incoming_.clear();
     control_ = Stream{};
@@ -1305,6 +1386,7 @@ struct QuicEngine::Impl {
   std::function<void(std::shared_ptr<QuicConn>)> accept_handler;
   std::function<void()> pump_handler;
   std::set<std::string> wan_peers;
+  std::set<std::string> tcp_wan_peers;
 
   std::thread worker;
   bool running = false;
@@ -1384,11 +1466,16 @@ void QuicEngine::Start(const std::string &client_id) {
                [this, udp](const std::string &ip, unsigned short port,
                            const std::string &bytes) {
                  bool wan = false;
+                 bool tcp_wan = false;
                  {
                    std::lock_guard<std::mutex> lock(impl_->mu);
-                   wan = impl_->wan_peers.count(ip + ":" + std::to_string(port)) != 0;
+                   const auto key = ip + ":" + std::to_string(port);
+                   tcp_wan = impl_->tcp_wan_peers.count(key) != 0;
+                   wan = impl_->wan_peers.count(key) != 0;
                  }
-                 if (wan) {
+                 if (tcp_wan) {
+                   TcpClient::GetInstance().PunchTo(ip, port, bytes);
+                 } else if (wan) {
                    UdpClient::GetInstance().SendTo(ip, port, bytes);
                  } else {
                    udp->SendTo(ip, port, bytes);
@@ -1555,6 +1642,15 @@ void QuicEngine::OnWanDatagram(const std::string &ip, unsigned short port,
   OnDatagram(ip, port, bytes);
 }
 
+void QuicEngine::OnWanTcpDatagram(const std::string &ip, unsigned short port,
+                                  const std::string &bytes) {
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->tcp_wan_peers.insert(ip + ":" + std::to_string(port));
+  }
+  OnDatagram(ip, port, bytes);
+}
+
 void QuicEngine::Impl::Pump() {
   if (listener != nullptr) {
     SSL_handle_events(listener);
@@ -1578,7 +1674,14 @@ void QuicEngine::Impl::AcceptListener() {
     unsigned short peer_port = 0;
     const std::string peer_ip = PeerAddress(accepted, &peer_port);
     auto conn = std::make_shared<QuicConn>(client_id);
-    conn->AttachAccepted(accepted, peer_ip, peer_port, ClassifyVia(peer_ip));
+    std::string via = ClassifyVia(peer_ip);
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      if (tcp_wan_peers.count(peer_ip + ":" + std::to_string(peer_port)) != 0) {
+        via = "TCP";
+      }
+    }
+    conn->AttachAccepted(accepted, peer_ip, peer_port, via);
     std::function<void(std::shared_ptr<QuicConn>)> handler;
     {
       std::lock_guard<std::mutex> lock(mu);

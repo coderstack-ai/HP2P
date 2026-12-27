@@ -20,11 +20,21 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
+using Windows.System;
+using Windows.UI.Core;
 using WinRT.Interop;
 
 namespace ClientAppChatWin;
 
-public sealed partial class HomeWindow : Window
+    internal enum CallPhase
+    {
+        Idle,
+        Outgoing,
+        Incoming,
+        Active,
+    }
+
+    public sealed partial class HomeWindow : Window
 {
     private readonly string _account;
     private string _displayName;
@@ -53,12 +63,26 @@ public sealed partial class HomeWindow : Window
     private bool _fillingGroupFriends;
     private TrayIcon? _trayIcon;
     private DispatcherTimer? _chatTimer;
+    private DispatcherTimer? _callWatchTimer;
+    private readonly HashSet<string> _seenCallSignals = new();
     private string? _shownSessionId;
     private long _shownLastShownMs;
     private DateTime _messageUserScrollAt = DateTime.MinValue;
     private bool _messageProgrammaticScroll;
+    private bool _pinMessagesToEnd = true;
+    private double _messageExtentHeight;
     private ScrollViewer? _messageViewer;
     private int _messageScrollRequest;
+    private bool _sendOnEnter = true;
+    private CallEngine? _callEngine;
+    private DispatcherTimer? _callTimer;
+    private string? _callSessionId;
+    private string? _callPeerId;
+    private string _callPeerTitle = "";
+    private string _callId = "";
+    private string _callMedia = "audio";
+    private CallPhase _callPhase = CallPhase.Idle;
+    private int _callJpegBusy;
 
     public HomeWindow(string account)
     {
@@ -167,6 +191,17 @@ public sealed partial class HomeWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         StopChatTimer();
+        StopCallWatch();
+        EndCall(true, "");
+        ChatCore.CallReceived -= OnCallReceived;
+        ChatCore.StreamReceived -= OnStreamReceived;
+        try
+        {
+            ChatCore.SetCallListening(false);
+        }
+        catch (Exception)
+        {
+        }
         _trayIcon?.Dispose();
         _trayIcon = null;
         App.Quit();
@@ -248,9 +283,20 @@ public sealed partial class HomeWindow : Window
         try
         {
             ApplyDisplayName(ChatCore.GetAccountName());
+            LoadSendKeySetting();
             ShowCurrentPage();
             ShowPlaceholderPane();
             RefreshLists();
+        }
+        catch (Exception)
+        {
+        }
+        try
+        {
+            ChatCore.CallReceived += OnCallReceived;
+            ChatCore.StreamReceived += OnStreamReceived;
+            ChatCore.SetCallListening(true);
+            StartCallWatch();
         }
         catch (Exception)
         {
@@ -322,6 +368,8 @@ public sealed partial class HomeWindow : Window
         ImageButton.IsEnabled = false;
         VideoButton.IsEnabled = false;
         FileButton.IsEnabled = false;
+        VoiceCallButton.IsEnabled = false;
+        VideoCallButton.IsEnabled = false;
         StopChatTimer();
         _shownSessionId = null;
         _shownLastShownMs = 0;
@@ -757,8 +805,42 @@ public sealed partial class HomeWindow : Window
         {
             BlockStrangerBox.IsChecked = false;
         }
+        LoadSendKeySetting();
+        SendKeyBox.SelectedIndex = _sendOnEnter ? 0 : 1;
         LoadNicList();
+        _ = LoadCallDevicesAsync();
         NameBox.Focus(FocusState.Programmatic);
+    }
+
+    private async Task LoadCallDevicesAsync()
+    {
+        try
+        {
+            await FillDeviceBoxAsync(AudioInBox, await CallDevices.ListAudioInputsAsync(), CallDevices.AudioInKey);
+            await FillDeviceBoxAsync(AudioOutBox, await CallDevices.ListAudioOutputsAsync(), CallDevices.AudioOutKey);
+            await FillDeviceBoxAsync(VideoInBox, await CallDevices.ListVideoInputsAsync(), CallDevices.VideoInKey);
+        }
+        catch (Exception ex)
+        {
+            SettingsStatus.Text = ex.Message;
+        }
+    }
+
+    private static Task FillDeviceBoxAsync(ComboBox box, IReadOnlyList<CallDeviceItem> items, string key)
+    {
+        box.Items.Clear();
+        var saved = CallDevices.ReadSetting(key);
+        CallDeviceItem? selected = null;
+        foreach (var item in items)
+        {
+            box.Items.Add(item);
+            if (selected is null || item.Id == saved)
+            {
+                selected = item;
+            }
+        }
+        box.SelectedItem = selected;
+        return Task.CompletedTask;
     }
 
     private void LoadNicList()
@@ -796,9 +878,24 @@ public sealed partial class HomeWindow : Window
             ChatCore.SetAccountName(name);
             ChatCore.SetAccountSetting("block_stranger_message",
                 BlockStrangerBox.IsChecked == true ? "1" : "0");
+            _sendOnEnter = SendKeyBox.SelectedIndex != 1;
+            ChatCore.SetAccountSetting("send_on_enter", _sendOnEnter ? "1" : "0");
+            ApplySendKeyHint();
             if (NicBox.SelectedItem is ChatLanAdapter adapter)
             {
                 ChatCore.SetLanAdapter(adapter.Ipv4);
+            }
+            if (AudioInBox.SelectedItem is CallDeviceItem audioIn)
+            {
+                ChatCore.SetAccountSetting(CallDevices.AudioInKey, audioIn.Id);
+            }
+            if (AudioOutBox.SelectedItem is CallDeviceItem audioOut)
+            {
+                ChatCore.SetAccountSetting(CallDevices.AudioOutKey, audioOut.Id);
+            }
+            if (VideoInBox.SelectedItem is CallDeviceItem videoIn)
+            {
+                ChatCore.SetAccountSetting(CallDevices.VideoInKey, videoIn.Id);
             }
             ApplyDisplayName(name);
             SettingsStatus.Text = "";
@@ -1150,6 +1247,44 @@ public sealed partial class HomeWindow : Window
                ext.Equals(".webp", StringComparison.OrdinalIgnoreCase);
     }
 
+    private void LoadSendKeySetting()
+    {
+        try
+        {
+            _sendOnEnter = ChatCore.GetAccountSetting("send_on_enter") != "0";
+        }
+        catch (Exception)
+        {
+            _sendOnEnter = true;
+        }
+        ApplySendKeyHint();
+    }
+
+    private void ApplySendKeyHint()
+    {
+        ToolTipService.SetToolTip(SendButton,
+            _sendOnEnter ? "Enter 发送，Shift+Enter 换行" : "Shift+Enter 发送，Enter 换行");
+    }
+
+    private void OnInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter)
+        {
+            return;
+        }
+        var shift = IsKeyDown(VirtualKey.Shift);
+        var send = _sendOnEnter ? !shift : shift;
+        if (!send)
+        {
+            return;
+        }
+        e.Handled = true;
+        OnSend(SendButton, new RoutedEventArgs());
+    }
+
+    private static bool IsKeyDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
     private async void OnSend(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_selectedSessionId))
@@ -1178,6 +1313,7 @@ public sealed partial class HomeWindow : Window
         if (_selectedSessionId == sessionId && ChatPane.Visibility == Visibility.Visible)
         {
             _messageUserScrollAt = DateTime.MinValue;
+            _pinMessagesToEnd = true;
             AppendVisibleMessage(session, record);
         }
         TouchSessionList(session);
@@ -1243,7 +1379,7 @@ public sealed partial class HomeWindow : Window
             foreach (var conversation in ChatCore.GetSessions())
             {
                 var sessionId = conversation.SessionId.ToString();
-                var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
+                var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : PreviewText(conversation.LastMessage);
                 var session = EnsureSessionData(sessionId, conversation.Title);
                 session.Title = conversation.Title;
                 session.Preview = preview;
@@ -1268,7 +1404,7 @@ public sealed partial class HomeWindow : Window
         foreach (var conversation in ChatCore.GetSessions())
         {
             var sessionId = conversation.SessionId.ToString();
-            var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : conversation.LastMessage;
+            var preview = string.IsNullOrEmpty(conversation.LastMessage) ? "暂无消息" : PreviewText(conversation.LastMessage);
             var timeText = FormatListTime(conversation.UpdatedAtMs);
             var session = EnsureSessionData(sessionId, conversation.Title);
             session.Title = conversation.Title;
@@ -1387,6 +1523,9 @@ public sealed partial class HomeWindow : Window
         ImageButton.IsEnabled = true;
         VideoButton.IsEnabled = true;
         FileButton.IsEnabled = true;
+        var direct = IsDirectSession(sessionId);
+        VoiceCallButton.IsEnabled = direct;
+        VideoCallButton.IsEnabled = direct;
         if (_shownSessionId != sessionId || _messages.Count == 0)
         {
             ShowSessionHistory(sessionId);
@@ -1421,6 +1560,10 @@ public sealed partial class HomeWindow : Window
         }
         foreach (var message in ChatCore.GetMessages(session.SessionId))
         {
+            if (IsCallBody(message.Body))
+            {
+                continue;
+            }
             session.Add(message.SenderId, message.Body, message.SentAtMs, message.Status, message.Via);
         }
         session.HistoryLoaded = true;
@@ -1487,12 +1630,21 @@ public sealed partial class HomeWindow : Window
         }
     }
 
+    private void OnMessageImageOpened(object sender, RoutedEventArgs e)
+    {
+        if (_pinMessagesToEnd)
+        {
+            ScrollMessagesToEnd();
+        }
+    }
+
     private void ScrollMessagesToEnd()
     {
         if (_messages.Count == 0)
         {
             return;
         }
+        _pinMessagesToEnd = true;
         var request = ++_messageScrollRequest;
         var waits = 0;
         void Step()
@@ -1560,16 +1712,45 @@ public sealed partial class HomeWindow : Window
 
     private void OnMessageViewerChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
+        EnsureMessageScrollHook();
+        var viewer = _messageViewer ?? FindScrollViewer(MessageList);
+        var extent = viewer?.ExtentHeight ?? 0;
         if (_messageProgrammaticScroll)
         {
+            _messageExtentHeight = extent;
             return;
         }
+        if (_pinMessagesToEnd && extent > _messageExtentHeight + 1)
+        {
+            _messageExtentHeight = extent;
+            ScrollMessagesToEnd();
+            return;
+        }
+        _messageExtentHeight = extent;
+        if (IsMessageNearBottom())
+        {
+            _pinMessagesToEnd = true;
+            return;
+        }
+        _pinMessagesToEnd = false;
         MarkMessageUserScroll();
     }
 
     private void MarkMessageUserScroll()
     {
+        _pinMessagesToEnd = IsMessageNearBottom();
         _messageUserScrollAt = DateTime.UtcNow;
+    }
+
+    private bool IsMessageNearBottom()
+    {
+        EnsureMessageScrollHook();
+        var viewer = _messageViewer ?? FindScrollViewer(MessageList);
+        if (viewer is null)
+        {
+            return true;
+        }
+        return viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
     }
 
     private bool MessageScrollIdle()
@@ -1598,6 +1779,10 @@ public sealed partial class HomeWindow : Window
         var changed = false;
         foreach (var message in ChatCore.GetMessages(session.SessionId))
         {
+            if (TryConsumeCallMessage(message))
+            {
+                continue;
+            }
             var matchIndex = -1;
             for (var i = 0; i < records.Count; ++i)
             {
@@ -1669,6 +1854,10 @@ public sealed partial class HomeWindow : Window
             record.Status,
             record.Via);
         _messages[index] = record.View;
+        if (_pinMessagesToEnd)
+        {
+            ScrollMessagesToEnd();
+        }
     }
 
     private void TouchSessionList(ChatSessionData session)
@@ -1715,6 +1904,10 @@ public sealed partial class HomeWindow : Window
         if (string.IsNullOrEmpty(body))
         {
             return "暂无消息";
+        }
+        if (IsCallBody(body))
+        {
+            return "通话";
         }
         if (body[0] != '{')
         {
@@ -1783,6 +1976,434 @@ public sealed partial class HomeWindow : Window
             return "video";
         }
         return "file";
+    }
+
+    private bool IsDirectSession(string sessionId)
+    {
+        try
+        {
+            var obj = ChatCore.GetSessionObj(sessionId);
+            return obj.Length >= 6 && obj.All(char.IsDigit);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private void OnVoiceCall(object sender, RoutedEventArgs e) => StartOutgoingCall(false);
+
+    private void OnVideoCall(object sender, RoutedEventArgs e) => StartOutgoingCall(true);
+
+    private void StartOutgoingCall(bool video)
+    {
+        if (_callPhase != CallPhase.Idle || _selectedSessionId is null || !IsDirectSession(_selectedSessionId))
+        {
+            return;
+        }
+        string peerId;
+        try
+        {
+            peerId = ChatCore.GetSessionObj(_selectedSessionId);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        _callSessionId = _selectedSessionId;
+        _callPeerId = peerId;
+        _callPeerTitle = string.IsNullOrWhiteSpace(ChatTitle.Text) ? peerId : ChatTitle.Text;
+        _callId = Guid.NewGuid().ToString("N");
+        _callMedia = video ? "video" : "audio";
+        _callPhase = CallPhase.Outgoing;
+        ShowCallOverlay("正在呼叫…", incoming: false);
+        SendCallSignal("invite");
+        ArmCallTimer(45, OnCallTimeout);
+    }
+
+    private void OnCallReceived(string accountId, string action, string callId, string media)
+    {
+        DispatcherQueue.TryEnqueue(() => HandleCallSignal(accountId, action, callId, media));
+    }
+
+    private void StartCallWatch()
+    {
+        if (_callWatchTimer is null)
+        {
+            _callWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _callWatchTimer.Tick += OnCallWatchTick;
+        }
+        _callWatchTimer.Start();
+    }
+
+    private void StopCallWatch()
+    {
+        _callWatchTimer?.Stop();
+    }
+
+    private void OnCallWatchTick(object? sender, object e)
+    {
+        try
+        {
+            foreach (var session in ChatCore.GetSessions())
+            {
+                foreach (var message in ChatCore.GetMessages(session.SessionId.ToString()))
+                {
+                    TryConsumeCallMessage(message);
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private static bool IsCallBody(string body) =>
+        body.StartsWith("HP2PCALL\n", StringComparison.Ordinal) ||
+        body.StartsWith("HP2PCALL\r\n", StringComparison.Ordinal);
+
+    private bool TryConsumeCallMessage(ChatMessage message)
+    {
+        if (!IsCallBody(message.Body))
+        {
+            return false;
+        }
+        if (message.SenderId == _account)
+        {
+            return true;
+        }
+        var age = NowMs() - message.SentAtMs;
+        if (age > 60_000)
+        {
+            return true;
+        }
+        var text = message.Body.Replace("\r\n", "\n");
+        var parts = text.Split('\n');
+        if (parts.Length < 4)
+        {
+            return true;
+        }
+        HandleCallSignal(message.SenderId, parts[1], parts[2], parts[3]);
+        return true;
+    }
+
+    private void OnStreamReceived(string accountId, int kind, byte[] data)
+    {
+        DispatcherQueue.TryEnqueue(() => HandleRemoteStream(accountId, kind, data));
+    }
+
+    private void HandleCallSignal(string accountId, string action, string callId, string media)
+    {
+        var key = accountId + "|" + action + "|" + callId;
+        if (!_seenCallSignals.Add(key))
+        {
+            return;
+        }
+        if (_callPhase == CallPhase.Idle)
+        {
+            if (action != "invite")
+            {
+                return;
+            }
+            string sessionId;
+            try
+            {
+                sessionId = ChatCore.EnsureSession(accountId);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            _callSessionId = sessionId;
+            _callPeerId = accountId;
+            _callPeerTitle = PeerTitle(accountId);
+            _callId = callId;
+            _callMedia = media == "video" ? "video" : "audio";
+            _callPhase = CallPhase.Incoming;
+            ShowCallOverlay(_callMedia == "video" ? "邀请你视频通话" : "邀请你语音通话", incoming: true);
+            ArmCallTimer(45, OnCallTimeout);
+            return;
+        }
+        if (!string.Equals(_callPeerId, accountId, StringComparison.Ordinal) ||
+            !string.Equals(_callId, callId, StringComparison.Ordinal))
+        {
+            if (action == "invite")
+            {
+                ReplyBusy(accountId, callId, media);
+            }
+            return;
+        }
+        if (action == "accept" && _callPhase == CallPhase.Outgoing)
+        {
+            _ = BeginActiveCallAsync();
+            return;
+        }
+        if (action == "reject")
+        {
+            EndCall(false, "对方已拒绝");
+            return;
+        }
+        if (action == "busy")
+        {
+            EndCall(false, "对方忙线中");
+            return;
+        }
+        if (action == "hangup")
+        {
+            EndCall(false, "通话已结束");
+        }
+    }
+
+    private void HandleRemoteStream(string accountId, int kind, byte[] data)
+    {
+        if (_callPhase != CallPhase.Active || !string.Equals(_callPeerId, accountId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (kind == CallEngine.AudioKind)
+        {
+            _callEngine?.PushRemoteAudio(data);
+            return;
+        }
+        if (kind != CallEngine.VideoKind || data.Length < 3)
+        {
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _callJpegBusy, 1, 0) != 0)
+        {
+            return;
+        }
+        _ = ShowCallJpegAsync(RemoteVideoImage, data, hideAudioPane: true);
+    }
+
+    private async void OnAcceptCall(object sender, RoutedEventArgs e)
+    {
+        if (_callPhase != CallPhase.Incoming)
+        {
+            return;
+        }
+        SendCallSignal("accept");
+        await BeginActiveCallAsync();
+    }
+
+    private void OnRejectCall(object sender, RoutedEventArgs e)
+    {
+        if (_callPhase != CallPhase.Incoming)
+        {
+            return;
+        }
+        EndCall(true, "已拒绝", "reject");
+    }
+
+    private void OnHangupCall(object sender, RoutedEventArgs e)
+    {
+        EndCall(true, "通话已结束");
+    }
+
+    private async Task BeginActiveCallAsync()
+    {
+        if (_callPeerId is null || _callPhase == CallPhase.Active)
+        {
+            return;
+        }
+        _callPhase = CallPhase.Active;
+        StopCallTimer();
+        ShowCallOverlay(_callMedia == "video" ? "视频通话中" : "语音通话中", incoming: false);
+        try
+        {
+            _callEngine = new CallEngine(
+                _callPeerId,
+                _callMedia == "video",
+                CallDevices.ReadSetting(CallDevices.AudioInKey),
+                CallDevices.ReadSetting(CallDevices.AudioOutKey),
+                CallDevices.ReadSetting(CallDevices.VideoInKey));
+            _callEngine.LocalJpeg += OnLocalJpeg;
+            await _callEngine.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            EndCall(true, string.IsNullOrWhiteSpace(ex.Message) ? "无法开始通话" : ex.Message);
+        }
+    }
+
+    private void OnLocalJpeg(byte[] jpeg)
+    {
+        DispatcherQueue.TryEnqueue(() => _ = ShowCallJpegAsync(LocalVideoImage, jpeg, hideAudioPane: false));
+    }
+
+    private async Task ShowCallJpegAsync(Image target, byte[] jpeg, bool hideAudioPane)
+    {
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                writer.WriteBytes(jpeg);
+                await writer.StoreAsync();
+                await writer.FlushAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var image = new BitmapImage();
+            await image.SetSourceAsync(stream);
+            target.Source = image;
+            if (hideAudioPane)
+            {
+                CallAudioPane.Visibility = Visibility.Collapsed;
+                RemoteVideoImage.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            if (hideAudioPane)
+            {
+                Interlocked.Exchange(ref _callJpegBusy, 0);
+            }
+        }
+    }
+
+    private void EndCall(bool notifyPeer, string status, string action = "hangup")
+    {
+        StopCallTimer();
+        if (notifyPeer && _callPhase != CallPhase.Idle)
+        {
+            SendCallSignal(action);
+        }
+        if (_callEngine is not null)
+        {
+            _callEngine.LocalJpeg -= OnLocalJpeg;
+            _callEngine.Dispose();
+            _callEngine = null;
+        }
+        _callPhase = CallPhase.Idle;
+        _callSessionId = null;
+        _callPeerId = null;
+        _callId = "";
+        RemoteVideoImage.Source = null;
+        LocalVideoImage.Source = null;
+        Interlocked.Exchange(ref _callJpegBusy, 0);
+        if (string.IsNullOrEmpty(status))
+        {
+            CallOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+        CallStatusText.Text = status;
+        CallAcceptButton.Visibility = Visibility.Collapsed;
+        CallRejectButton.Visibility = Visibility.Collapsed;
+        CallHangupButton.Visibility = Visibility.Collapsed;
+        CallOverlay.Visibility = Visibility.Visible;
+        ArmCallTimer(2, () => CallOverlay.Visibility = Visibility.Collapsed);
+    }
+
+    private void ShowCallOverlay(string status, bool incoming)
+    {
+        var video = _callMedia == "video";
+        CallPeerText.Text = _callPeerTitle;
+        CallAvatarText.Text = FirstChar(_callPeerTitle);
+        CallStatusText.Text = status;
+        CallAudioPane.Visibility = Visibility.Visible;
+        RemoteVideoImage.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+        LocalPreviewBorder.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+        CallAcceptButton.Visibility = incoming ? Visibility.Visible : Visibility.Collapsed;
+        CallRejectButton.Visibility = incoming ? Visibility.Visible : Visibility.Collapsed;
+        CallHangupButton.Visibility = incoming ? Visibility.Collapsed : Visibility.Visible;
+        CallOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void SendCallSignal(string action)
+    {
+        var sessionId = _callSessionId;
+        var callId = _callId;
+        var media = _callMedia;
+        if (sessionId is null || string.IsNullOrEmpty(callId))
+        {
+            return;
+        }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ChatCore.SendCallSignal(sessionId, action, callId, media);
+            }
+            catch (Exception)
+            {
+            }
+        });
+    }
+
+    private void ReplyBusy(string accountId, string callId, string media)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var sessionId = ChatCore.EnsureSession(accountId);
+                ChatCore.SendCallSignal(sessionId, "busy", callId, media == "video" ? "video" : "audio");
+            }
+            catch (Exception)
+            {
+            }
+        });
+    }
+
+    private string PeerTitle(string accountId)
+    {
+        foreach (var session in _allSessions)
+        {
+            try
+            {
+                if (ChatCore.GetSessionObj(session.SessionId) == accountId)
+                {
+                    return session.Title;
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+        try
+        {
+            foreach (var friend in ChatCore.GetFriends())
+            {
+                if (friend.FriendId == accountId)
+                {
+                    return string.IsNullOrWhiteSpace(friend.DisplayName) ? friend.Name : friend.DisplayName;
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return accountId;
+    }
+
+    private void ArmCallTimer(int seconds, Action tick)
+    {
+        StopCallTimer();
+        _callTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+        _callTimer.Tick += (_, _) =>
+        {
+            StopCallTimer();
+            tick();
+        };
+        _callTimer.Start();
+    }
+
+    private void StopCallTimer()
+    {
+        _callTimer?.Stop();
+        _callTimer = null;
+    }
+
+    private void OnCallTimeout()
+    {
+        if (_callPhase == CallPhase.Outgoing || _callPhase == CallPhase.Incoming)
+        {
+            EndCall(true, "无人接听");
+        }
     }
 
     private void StartChatTimer()

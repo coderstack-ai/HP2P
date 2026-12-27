@@ -238,6 +238,17 @@
                           PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
                         <TextBlock x:Name="ChatTitle" Text="" FontSize="16" Foreground="#191919"
                                    VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
+                                    VerticalAlignment="Center">
+                            <Button x:Name="VoiceCallButton" Content="语音" Width="56" Height="28"
+                                    CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                                    BorderThickness="0" IsEnabled="False" Click="OnVoiceCall"
+                                    ToolTipService.ToolTip="语音通话"/>
+                            <Button x:Name="VideoCallButton" Content="视频" Width="56" Height="28"
+                                    CornerRadius="4" Background="#E9E9E9" Foreground="#191919"
+                                    BorderThickness="0" IsEnabled="False" Click="OnVideoCall"
+                                    ToolTipService.ToolTip="视频通话"/>
+                        </StackPanel>
                     </Grid>
 
                     <ListView x:Name="MessageList" Grid.Row="1" Background="#F5F5F5" BorderThickness="0"
@@ -273,6 +284,7 @@
                                                     <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
                                                            Stretch="Uniform" Visibility="{Binding ImageVisibility}"
                                                            Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
+                                                           ImageOpened="OnMessageImageOpened"
                                                            ContextFlyout="{x:Null}"
                                                            ContextRequested="OnImageContextRequested"
                                                            PointerEntered="OnMediaPointerEntered"
@@ -348,6 +360,7 @@
                                                     <Image Source="{Binding ImageSource}" MaxWidth="240" MaxHeight="240"
                                                            Stretch="Uniform" Visibility="{Binding ImageVisibility}"
                                                            Tag="{Binding FilePath}" DoubleTapped="OnImageDoubleTapped"
+                                                           ImageOpened="OnMessageImageOpened"
                                                            ContextFlyout="{x:Null}"
                                                            ContextRequested="OnImageContextRequested"
                                                            PointerEntered="OnMediaPointerEntered"
@@ -427,6 +440,7 @@
                              BorderThickness="0" Background="#F5F5F5" FontSize="14"
                              Padding="12,8" PlaceholderText="" IsEnabled="False"
                              ContextFlyout="{x:Null}" ContextRequested="OnInputContextRequested"
+                             PreviewKeyDown="OnInputPreviewKeyDown"
                              Paste="OnInputPaste">
                         <TextBox.Resources>
                             <SolidColorBrush x:Key="TextControlBackground" Color="#F5F5F5"/>
@@ -445,7 +459,8 @@
                         <Button x:Name="SendButton" Content="发送" Width="72" Height="28"
                                 HorizontalAlignment="Right" CornerRadius="4"
                                 Background="#E9E9E9" Foreground="#07C160" BorderThickness="0"
-                                IsEnabled="False" Click="OnSend"/>
+                                IsEnabled="False" Click="OnSend"
+                                ToolTipService.ToolTip="Enter 发送，Shift+Enter 换行"/>
                     </Grid>
                 </Grid>
             </Grid>
@@ -454,7 +469,8 @@
         <Grid x:Name="SettingsPane" Grid.Column="1" Background="#F5F5F5" Visibility="Collapsed"
               PointerPressed="OnDragPressed" PointerMoved="OnDragMoved"
               PointerReleased="OnDragReleased" PointerCaptureLost="OnDragReleased">
-            <StackPanel Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Width="560" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" Margin="0,24">
                 <TextBlock Text="设置" FontSize="22" FontWeight="SemiBold" Foreground="#191919"/>
                 <Grid ColumnSpacing="12" RowSpacing="16">
                     <Grid.ColumnDefinitions>
@@ -462,6 +478,10 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -475,9 +495,28 @@
                     <CheckBox x:Name="BlockStrangerBox" Grid.Row="1" Grid.Column="1"
                               HorizontalAlignment="Right" VerticalAlignment="Center"
                               MinWidth="0" Padding="0"/>
-                    <TextBlock Grid.Row="2" Text="网卡：" FontSize="14" Foreground="#191919"
+                    <TextBlock Grid.Row="2" Text="发送消息：" FontSize="14" Foreground="#191919"
                                VerticalAlignment="Center"/>
-                    <ComboBox x:Name="NicBox" Grid.Row="2" Grid.Column="1" Height="36"
+                    <ComboBox x:Name="SendKeyBox" Grid.Row="2" Grid.Column="1" Height="36"
+                              HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="按 Enter 发送，Shift+Enter 换行"/>
+                        <ComboBoxItem Content="按 Shift+Enter 发送，Enter 换行"/>
+                    </ComboBox>
+                    <TextBlock Grid.Row="3" Text="网卡：" FontSize="14" Foreground="#191919"
+                               VerticalAlignment="Center"/>
+                    <ComboBox x:Name="NicBox" Grid.Row="3" Grid.Column="1" Height="36"
+                              HorizontalAlignment="Stretch" DisplayMemberPath="Title"/>
+                    <TextBlock Grid.Row="4" Text="音频输入：" FontSize="14" Foreground="#191919"
+                               VerticalAlignment="Center"/>
+                    <ComboBox x:Name="AudioInBox" Grid.Row="4" Grid.Column="1" Height="36"
+                              HorizontalAlignment="Stretch" DisplayMemberPath="Title"/>
+                    <TextBlock Grid.Row="5" Text="音频输出：" FontSize="14" Foreground="#191919"
+                               VerticalAlignment="Center"/>
+                    <ComboBox x:Name="AudioOutBox" Grid.Row="5" Grid.Column="1" Height="36"
+                              HorizontalAlignment="Stretch" DisplayMemberPath="Title"/>
+                    <TextBlock Grid.Row="6" Text="摄像头：" FontSize="14" Foreground="#191919"
+                               VerticalAlignment="Center"/>
+                    <ComboBox x:Name="VideoInBox" Grid.Row="6" Grid.Column="1" Height="36"
                               HorizontalAlignment="Stretch" DisplayMemberPath="Title"/>
                 </Grid>
                 <TextBlock x:Name="SettingsStatus" FontSize="13" Foreground="#E35D5D"
@@ -486,6 +525,7 @@
                         CornerRadius="4" Background="#07C160" Foreground="White" BorderThickness="0"
                         Click="OnSaveSettings"/>
             </StackPanel>
+            </ScrollViewer>
         </Grid>
 
         <Grid x:Name="RemarkPanel" Grid.ColumnSpan="2" Background="#66000000"
@@ -583,6 +623,51 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+        </Grid>
+
+        <Grid x:Name="CallOverlay" Grid.ColumnSpan="2" Background="#E6121212"
+              Visibility="Collapsed">
+            <Grid Padding="24">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid>
+                    <Image x:Name="RemoteVideoImage" Stretch="Uniform"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <StackPanel x:Name="CallAudioPane" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Spacing="12">
+                        <Border Width="88" Height="88" CornerRadius="8" Background="#2A2A2A"
+                                HorizontalAlignment="Center">
+                            <TextBlock x:Name="CallAvatarText" FontSize="32" FontWeight="SemiBold"
+                                       Foreground="White" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="CallPeerText" FontSize="22" Foreground="White"
+                                   HorizontalAlignment="Center"/>
+                    </StackPanel>
+                    <Border x:Name="LocalPreviewBorder" Width="180" Height="120" CornerRadius="6"
+                            Background="#333333" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                            Margin="0,0,8,8" Visibility="Collapsed">
+                        <Image x:Name="LocalVideoImage" Stretch="UniformToFill"/>
+                    </Border>
+                </Grid>
+                <TextBlock x:Name="CallStatusText" Grid.Row="1" FontSize="14" Foreground="#D0D0D0"
+                           HorizontalAlignment="Center" Margin="0,16,0,12"/>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="16"
+                            Margin="0,0,0,12">
+                    <Button x:Name="CallAcceptButton" Content="接听" Width="96" Height="36"
+                            CornerRadius="18" Background="#07C160" Foreground="White" BorderThickness="0"
+                            Visibility="Collapsed" Click="OnAcceptCall"/>
+                    <Button x:Name="CallRejectButton" Content="拒绝" Width="96" Height="36"
+                            CornerRadius="18" Background="#E35D5D" Foreground="White" BorderThickness="0"
+                            Visibility="Collapsed" Click="OnRejectCall"/>
+                    <Button x:Name="CallHangupButton" Content="挂断" Width="96" Height="36"
+                            CornerRadius="18" Background="#E35D5D" Foreground="White" BorderThickness="0"
+                            Visibility="Collapsed" Click="OnHangupCall"/>
+                </StackPanel>
+            </Grid>
         </Grid>
 
         <Grid x:Name="AddFriendPanel" Grid.ColumnSpan="2" Background="#66000000"

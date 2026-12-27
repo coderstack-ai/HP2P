@@ -196,6 +196,9 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
   if (body.empty()) {
     return;
   }
+  if (HandleCallSignal(sender, body)) {
+    return;
+  }
   std::lock_guard<std::mutex> lock(mu_);
   if (!logged_in_ || !AccountDb::GetInstance().IsOpen() || sender == client_id_) {
     return;
@@ -231,6 +234,10 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
     }
   }
   std::string stored = content;
+  if (content.rfind("HP2PCALL", 0) == 0) {
+    HandleCallSignal(sender, content);
+    return;
+  }
   constexpr char kFilePrefix[] = "HP2PFILE\n";
   if (content.rfind(kFilePrefix, 0) == 0) {
     const auto kind_end = content.find('\n', sizeof(kFilePrefix) - 1);
@@ -261,6 +268,68 @@ void ChatCore::OnBusiness(const std::uint8_t *data, std::uint32_t size) {
   if (!AccountDb::GetInstance().AddReceivedMessage(obj, sender, stored, error)) {
     LOG_ERROR("save message failed: {}", error);
   }
+}
+
+bool ChatCore::HandleCallSignal(const std::string &sender, const std::string &body) {
+  constexpr char kCallPrefix[] = "HP2PCALL\n";
+  if (body.rfind(kCallPrefix, 0) != 0) {
+    return false;
+  }
+  ChatCoreCallFn fn = nullptr;
+  void *user = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!logged_in_ || sender == client_id_ || !IsClientId(sender.c_str())) {
+      return true;
+    }
+    std::string error;
+    std::string block_stranger;
+    if (AccountDb::GetInstance().GetSetting("block_stranger_message", block_stranger, error) && block_stranger == "1") {
+      bool is_friend = false;
+      if (!AccountDb::GetInstance().HasFriend(sender, &is_friend, error) || !is_friend) {
+        return true;
+      }
+    }
+    fn = call_fn_;
+    user = call_user_;
+  }
+  const std::string rest = body.substr(sizeof(kCallPrefix) - 1);
+  const auto action_end = rest.find('\n');
+  if (action_end == std::string::npos) {
+    return true;
+  }
+  const std::string action = rest.substr(0, action_end);
+  const auto id_end = rest.find('\n', action_end + 1);
+  const std::string call_id = id_end == std::string::npos ? rest.substr(action_end + 1) : rest.substr(action_end + 1, id_end - action_end - 1);
+  const std::string media = id_end == std::string::npos ? std::string() : rest.substr(id_end + 1);
+  if (action != "invite" && action != "accept" && action != "reject" && action != "hangup" && action != "busy") {
+    return true;
+  }
+  if (call_id.empty() || (media != "audio" && media != "video")) {
+    return true;
+  }
+  LOG_INFO("call {} {} {} {}", sender, action, call_id, media);
+  if (fn != nullptr) {
+    fn(sender.c_str(), action.c_str(), call_id.c_str(), media.c_str(), user);
+  }
+  return true;
+}
+
+void ChatCore::OnStream(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size) {
+  ChatCoreStreamFn fn = nullptr;
+  void *user = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    fn = stream_fn_;
+    user = stream_user_;
+  }
+  if (fn != nullptr) {
+    fn(account_id, kind, data, size, user);
+  }
+}
+
+void ChatCore::StreamCallback(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size, void *) {
+  GetInstance().OnStream(account_id, kind, data, size);
 }
 
 void ChatCore::OnMediaProgress(const char *account_id, const char *kind, const char *name, std::uint32_t received, std::uint32_t total) {
@@ -433,6 +502,9 @@ int ChatCore::Init() {
 }
 
 int ChatCore::Deinit() {
+  ClientCoreSetStreamHandler(nullptr, nullptr);
+  ClientCoreSetMediaHandler(nullptr, nullptr);
+  ClientCoreSetMediaProgressHandler(nullptr, nullptr);
   std::lock_guard<std::mutex> lock(mu_);
   int result = 0;
   if (ClientCoreDeinit() != 0) {
@@ -451,6 +523,10 @@ int ChatCore::Deinit() {
   account_dir_.clear();
   db_dir_.clear();
   incoming_media_.clear();
+  call_fn_ = nullptr;
+  call_user_ = nullptr;
+  stream_fn_ = nullptr;
+  stream_user_ = nullptr;
   if (result == 0) {
     ClearError();
   }
@@ -542,6 +618,7 @@ int ChatCore::Login(const char *connect_host, const char *server_name, const cha
   }
   ClientCoreSetMediaHandler(MediaCallback, nullptr);
   ClientCoreSetMediaProgressHandler(MediaProgressCallback, nullptr);
+  ClientCoreSetStreamHandler(StreamCallback, nullptr);
   if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name, NowMs(), error)) {
     AccountDb::GetInstance().Close();
     account_dir_.clear();
@@ -1000,6 +1077,14 @@ int ChatCore::SendStoredMedia(const char *session_id, const std::string &filenam
     return Fail("文件内容为空");
   }
   const std::string kind = FileKind(filename);
+  const std::uint64_t max_bytes =
+      (kind == "video" || kind == "file") ? 1ull * 1024 * 1024 * 1024
+                                          : 60ull * 1024 * 1024;
+  if (bytes.size() > max_bytes) {
+    LOG_ERROR("send stored media failed: file too large kind={} bytes={}", kind,
+              bytes.size());
+    return Fail("文件过大");
+  }
   std::string local_path;
   std::string error;
   if (!SaveMediaFile(filename, bytes, local_path, error)) {
@@ -1136,7 +1221,7 @@ bool ChatCore::ReadFileBytes(const std::string &path, std::string &bytes, std::s
     error = "文件为空";
     return false;
   }
-  if (size > 60ull * 1024 * 1024) {
+  if (size > 1ull * 1024 * 1024 * 1024) {
     error = "文件过大";
     return false;
   }
@@ -1406,6 +1491,10 @@ bool ChatCore::SendMediaPayload(const std::string &account_id, const std::string
     error = "发送对象必须是账户id";
     return false;
   }
+  if (bytes.size() > 0xffffffffu) {
+    error = "文件过大";
+    return false;
+  }
   char via_buffer[8] = {};
   if (ClientCoreSendMedia(account_id.c_str(), kind.c_str(), name.c_str(), reinterpret_cast<const std::uint8_t *>(bytes.data()), static_cast<std::uint32_t>(bytes.size()),
                           via_buffer, static_cast<int>(sizeof(via_buffer))) != 0) {
@@ -1478,5 +1567,94 @@ int ChatCore::LastError(char *buffer, int capacity) {
     std::memcpy(buffer, error_.data(), copy);
   }
   buffer[copy] = '\0';
+  return 0;
+}
+
+int ChatCore::SetCallHandler(ChatCoreCallFn fn, void *user) {
+  std::lock_guard<std::mutex> lock(mu_);
+  call_fn_ = fn;
+  call_user_ = user;
+  ClearError();
+  return 0;
+}
+
+int ChatCore::SetStreamHandler(ChatCoreStreamFn fn, void *user) {
+  std::lock_guard<std::mutex> lock(mu_);
+  stream_fn_ = fn;
+  stream_user_ = user;
+  ClearError();
+  return 0;
+}
+
+int ChatCore::GetSessionObj(const char *session_id, char *obj, int capacity) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_ || session_id == nullptr || session_id[0] == '\0' || obj == nullptr || capacity <= 0) {
+    return Fail("参数无效");
+  }
+  std::string value;
+  std::string error;
+  if (!ResolveSession(session_id, value, error) || value.empty()) {
+    return Fail(error.empty() ? "会话不存在" : error);
+  }
+  const std::size_t copy = value.size() < static_cast<std::size_t>(capacity - 1) ? value.size() : static_cast<std::size_t>(capacity - 1);
+  std::memcpy(obj, value.data(), copy);
+  obj[copy] = '\0';
+  ClearError();
+  return 0;
+}
+
+int ChatCore::SendCallSignal(const char *session_id, const char *action, const char *call_id, const char *media) {
+  std::string act;
+  std::string id;
+  std::string kind;
+  std::string target;
+  std::string payload;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!logged_in_ || session_id == nullptr || action == nullptr || call_id == nullptr || media == nullptr) {
+      return Fail("未登录");
+    }
+    act = action;
+    id = call_id;
+    kind = media;
+    if ((act != "invite" && act != "accept" && act != "reject" && act != "hangup" && act != "busy") || id.empty() || id.find('\n') != std::string::npos ||
+        (kind != "audio" && kind != "video")) {
+      return Fail("通话信令无效");
+    }
+    std::string error;
+    if (!ResolveSession(session_id, target, error) || target.empty()) {
+      return Fail(error.empty() ? "会话不存在" : error);
+    }
+    if (!IsClientId(target.c_str())) {
+      return Fail("只能和好友通话");
+    }
+    payload = client_id_ + "\nHP2PCALL\n" + act + "\n" + id + "\n" + kind;
+  }
+  std::string error;
+  if (!SendPayload(target, payload, error, nullptr)) {
+    std::lock_guard<std::mutex> lock(mu_);
+    return Fail(error);
+  }
+  LOG_INFO("call send {} {} {} {}", target, act, id, kind);
+  std::lock_guard<std::mutex> lock(mu_);
+  ClearError();
+  return 0;
+}
+
+int ChatCore::SendStream(const char *account_id, int kind, const std::uint8_t *data, std::uint32_t size) {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!logged_in_ || account_id == nullptr || !IsClientId(account_id) || data == nullptr || size == 0 || (kind != 1 && kind != 2)) {
+      return Fail("参数无效");
+    }
+  }
+  if (ClientCoreSendStream(account_id, kind, data, size) != 0) {
+    char buffer[512];
+    std::lock_guard<std::mutex> lock(mu_);
+    if (ClientCoreLastError(buffer, static_cast<int>(sizeof(buffer))) == 0 && buffer[0] != '\0') {
+      return Fail(buffer);
+    }
+    return Fail("发送实时流失败");
+  }
   return 0;
 }

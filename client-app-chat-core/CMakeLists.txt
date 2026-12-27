@@ -54,3 +54,41 @@ endif()
 
 set_target_properties(client-app-chat-core PROPERTIES
   OUTPUT_NAME client-app-chat-core)
+
+if(WIN32)
+  set(_hp2p_openssl_hints)
+  foreach(_hp2p_openssl_prop IMPORTED_LOCATION IMPORTED_LOCATION_RELEASE IMPORTED_IMPLIB IMPORTED_IMPLIB_RELEASE IMPORTED_LOCATION_DEBUG IMPORTED_IMPLIB_DEBUG)
+    get_target_property(_hp2p_openssl_lib OpenSSL::Crypto ${_hp2p_openssl_prop})
+    if(_hp2p_openssl_lib)
+      get_filename_component(_hp2p_openssl_lib_dir "${_hp2p_openssl_lib}" DIRECTORY)
+      list(APPEND _hp2p_openssl_hints
+        "${_hp2p_openssl_lib_dir}"
+        "${_hp2p_openssl_lib_dir}/../bin"
+        "${_hp2p_openssl_lib_dir}/../../bin"
+        "${_hp2p_openssl_lib_dir}/../../../bin"
+        "${_hp2p_openssl_lib_dir}/../../../../bin")
+    endif()
+  endforeach()
+  if(OPENSSL_ROOT_DIR)
+    list(APPEND _hp2p_openssl_hints "${OPENSSL_ROOT_DIR}/bin" "${OPENSSL_ROOT_DIR}")
+  endif()
+  find_file(HP2P_LIBSSL_DLL
+    NAMES libssl-3-x64.dll libssl-3.dll libssl.dll
+    PATHS ${_hp2p_openssl_hints}
+    NO_DEFAULT_PATH)
+  find_file(HP2P_LIBCRYPTO_DLL
+    NAMES libcrypto-3-x64.dll libcrypto-3.dll libcrypto.dll
+    PATHS ${_hp2p_openssl_hints}
+    NO_DEFAULT_PATH)
+  if(NOT HP2P_LIBSSL_DLL OR NOT HP2P_LIBCRYPTO_DLL)
+    message(FATAL_ERROR "未找到 OpenSSL 运行库 DLL")
+  endif()
+  add_custom_command(TARGET client-app-chat-core POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HP2P_LIBSSL_DLL}" "$<TARGET_FILE_DIR:client-app-chat-core>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HP2P_LIBCRYPTO_DLL}" "$<TARGET_FILE_DIR:client-app-chat-core>"
+    VERBATIM)
+  unset(_hp2p_openssl_hints)
+  unset(_hp2p_openssl_prop)
+  unset(_hp2p_openssl_lib)
+  unset(_hp2p_openssl_lib_dir)
+endif()

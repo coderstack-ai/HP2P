@@ -160,7 +160,28 @@ std::shared_ptr<QuicConn> Msg::FindQuic(const std::string &account_id) {
   if (found == quic_conns_.end() || !found->second || !found->second->Ready()) {
     return nullptr;
   }
+  if (found->second->Via() == "TCP" &&
+      !TcpClient::GetInstance().HasPeer(found->second->PeerIp(),
+                                        found->second->PeerPort())) {
+    return nullptr;
+  }
   return found->second;
+}
+
+void Msg::DropQuic(const std::string &account_id) {
+  std::shared_ptr<QuicConn> conn;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    const auto found = quic_conns_.find(account_id);
+    if (found == quic_conns_.end()) {
+      return;
+    }
+    conn = found->second;
+    quic_conns_.erase(found);
+  }
+  if (conn) {
+    conn->Close();
+  }
 }
 
 bool Msg::ConnectQuic(const std::string &account_id, const std::string &ip,
@@ -171,7 +192,7 @@ bool Msg::ConnectQuic(const std::string &account_id, const std::string &ip,
     std::lock_guard<std::mutex> lock(mu_);
     quic_conns_[account_id] = conn;
   }
-  const bool ok = punch ? conn->ConnectPunched(account_id, ip, port)
+  const bool ok = punch ? conn->ConnectPunched(account_id, ip, port, via)
                         : conn->Connect(account_id, ip, port, ipv6, via);
   if (ok) {
     return true;
@@ -256,10 +277,15 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
     unsigned short tcp_port = 0;
     if (FindTcp(account_id, &tcp_ip, &tcp_port) &&
         TcpClient::GetInstance().HasPeer(tcp_ip, tcp_port)) {
-      if (via != nullptr) {
-        *via = "TCP";
+      LOG_INFO("ensure quic tcp {} {}:{}", account_id, tcp_ip, tcp_port);
+      if (ConnectQuic(account_id, tcp_ip, tcp_port, false, "TCP", true)) {
+        if (via != nullptr) {
+          *via = "TCP";
+        }
+        return true;
       }
-      return true;
+      LOG_ERROR("ensure quic tcp connect failed {} {}:{}", account_id, tcp_ip,
+                tcp_port);
     }
   }
   if (peer.ipv4_port != 0 && !peer.ipv4.empty()) {
@@ -298,11 +324,15 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
     if (!PunchTcpAndWait(peer)) {
       LOG_ERROR("ensure quic tcp punch failed {} {}:{}", account_id, peer.tcp_ip,
                 peer.tcp_port);
-    } else {
+    } else if (ConnectQuic(account_id, peer.tcp_ip, peer.tcp_port, false, "TCP",
+                           true)) {
       if (via != nullptr) {
         *via = "TCP";
       }
       return true;
+    } else {
+      LOG_ERROR("ensure quic tcp connect failed {} {}:{}", account_id,
+                peer.tcp_ip, peer.tcp_port);
     }
   } else {
     LOG_INFO("ensure quic tcp miss {} {}:{}", account_id, peer.tcp_ip,
@@ -332,8 +362,16 @@ std::string Msg::Send(const std::string &account_id, std::string payload) {
   if (conn && conn->SendAppMessage(payload)) {
     return via.empty() ? "LAN" : via;
   }
-  if (SendTcp(account_id, payload)) {
-    return "TCP";
+  if (conn) {
+    DropQuic(account_id);
+    via.clear();
+    error.clear();
+    if (EnsureQuic(account_id, &via, &error)) {
+      conn = FindQuic(account_id);
+      if (conn && conn->SendAppMessage(payload)) {
+        return via.empty() ? "LAN" : via;
+      }
+    }
   }
   throw std::runtime_error(error.empty() ? "无法建立连接" : error);
 }
@@ -358,6 +396,17 @@ std::string Msg::SendMedia(const std::string &account_id,
   if (conn && conn->SendMedia(kind, name, bytes)) {
     return via.empty() ? "LAN" : via;
   }
+  if (conn) {
+    DropQuic(account_id);
+    via.clear();
+    error.clear();
+    if (EnsureQuic(account_id, &via, &error)) {
+      conn = FindQuic(account_id);
+      if (conn && conn->SendMedia(kind, name, bytes)) {
+        return via.empty() ? "LAN" : via;
+      }
+    }
+  }
   throw std::runtime_error(error.empty() ? "quic media send failed" : error);
 }
 
@@ -372,6 +421,17 @@ bool Msg::SendRealtime(const std::string &account_id, int kind,
   if (!conn && EnsureQuic(account_id, &via, &error)) {
     conn = FindQuic(account_id);
   }
+  if (conn && conn->SendRealtime(kind, data, size)) {
+    return true;
+  }
+  if (!conn) {
+    return false;
+  }
+  DropQuic(account_id);
+  if (!EnsureQuic(account_id, &via, &error)) {
+    return false;
+  }
+  conn = FindQuic(account_id);
   return conn && conn->SendRealtime(kind, data, size);
 }
 
@@ -497,7 +557,11 @@ bool Msg::PunchTcpAndWait(const PeerInfo &info) {
       if (tcp_addrs_.find(info.client_id) == tcp_addrs_.end()) {
         tcp_addrs_[info.client_id] = {info.tcp_ip, info.tcp_port};
       }
-      return true;
+      const auto addr = tcp_addrs_[info.client_id];
+      if (TcpClient::GetInstance().HasPeer(addr.first, addr.second)) {
+        return true;
+      }
+      tcp_peers_.erase(info.client_id);
     }
   }
   LOG_INFO("tcp punch start {} local {} remote {}:{}", info.client_id,
@@ -537,25 +601,6 @@ bool Msg::FindTcp(const std::string &account_id, std::string *ip,
     *port = found->second.second;
   }
   return true;
-}
-
-bool Msg::SendTcp(const std::string &account_id, const std::string &payload) {
-  std::string ip;
-  unsigned short port = 0;
-  if (!FindTcp(account_id, &ip, &port) || payload.empty()) {
-    return false;
-  }
-  hybrid::udp::Data data;
-  data.set_from_id(client_id_);
-  data.set_chunk(payload);
-  const auto bytes = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_DATA, data);
-  if (bytes.empty()) {
-    LOG_ERROR("tcp send encode failed {} {}:{}", account_id, ip, port);
-    return false;
-  }
-  LOG_INFO("tcp send {} {}:{} bytes={}", account_id, ip, port, bytes.size());
-  TcpClient::GetInstance().PunchTo(ip, port, bytes);
-  return TcpClient::GetInstance().HasPeer(ip, port);
 }
 
 bool Msg::PunchAndWait(const PeerInfo &info) {
@@ -613,18 +658,44 @@ void Msg::PumpQuic() {
     conn->Pump();
   }
 
-  std::lock_guard<std::mutex> lock(mu_);
-  for (auto it = pending_quic_.begin(); it != pending_quic_.end();) {
-    if (!(*it)->Ready()) {
+  std::vector<std::shared_ptr<QuicConn>> dead;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = pending_quic_.begin(); it != pending_quic_.end();) {
+      if ((*it)->Closed()) {
+        dead.push_back(*it);
+        it = pending_quic_.erase(it);
+        continue;
+      }
+      if (!(*it)->Ready()) {
+        ++it;
+        continue;
+      }
+      const std::string account_id = (*it)->AccountId();
+      const auto found = quic_conns_.find(account_id);
+      if (found == quic_conns_.end() || !found->second ||
+          !found->second->Ready()) {
+        quic_conns_[account_id] = *it;
+      }
+      it = pending_quic_.erase(it);
+    }
+    for (auto it = quic_conns_.begin(); it != quic_conns_.end();) {
+      auto &conn = it->second;
+      const bool tcp_gone =
+          conn && conn->Via() == "TCP" &&
+          !TcpClient::GetInstance().HasPeer(conn->PeerIp(), conn->PeerPort());
+      if (!conn || conn->Closed() || tcp_gone) {
+        if (conn) {
+          dead.push_back(conn);
+        }
+        it = quic_conns_.erase(it);
+        continue;
+      }
       ++it;
-      continue;
     }
-    const std::string account_id = (*it)->AccountId();
-    const auto found = quic_conns_.find(account_id);
-    if (found == quic_conns_.end() || !found->second || !found->second->Ready()) {
-      quic_conns_[account_id] = *it;
-    }
-    it = pending_quic_.erase(it);
+  }
+  for (const auto &conn : dead) {
+    conn->Close();
   }
 }
 
@@ -712,6 +783,16 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
   OnWanPacket(ip, port, bytes);
 }
 
+void Msg::OnWanTcpPacket(const std::string &ip, unsigned short port,
+                         const std::string &bytes) {
+  if (auto conn = FindPunchConn(ip, port)) {
+    conn->OnDatagram(ip, port, bytes);
+    return;
+  }
+  LOG_INFO("wan tcp quic {}:{} bytes={}", ip, port, bytes.size());
+  QuicEngine::GetInstance().OnWanTcpDatagram(ip, port, bytes);
+}
+
 void Msg::OnTcpPacket(const std::string &ip, unsigned short port,
                       const std::string &bytes) {
   if (bytes.empty() || bytes.size() > static_cast<std::size_t>(
@@ -719,8 +800,10 @@ void Msg::OnTcpPacket(const std::string &ip, unsigned short port,
     return;
   }
   hybrid::udp::Datagram datagram;
-  if (!datagram.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
-    LOG_ERROR("tcp invalid packet {}:{}", ip, port);
+  if (!datagram.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) ||
+      (datagram.type() != hybrid::udp::DATAGRAM_TYPE_PUNCH &&
+       datagram.type() != hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK)) {
+    OnWanTcpPacket(ip, port, bytes);
     return;
   }
 
@@ -764,19 +847,7 @@ void Msg::OnTcpPacket(const std::string &ip, unsigned short port,
     punch_cv.notify_all();
     return;
   }
-  if (datagram.type() == hybrid::udp::DATAGRAM_TYPE_DATA) {
-    hybrid::udp::Data data;
-    if (!data.ParseFromString(datagram.payload()) || data.chunk().empty()) {
-      LOG_ERROR("tcp data invalid {}:{}", ip, port);
-      return;
-    }
-    LOG_INFO("tcp data recv {} {}:{} bytes={}", data.from_id(), ip, port,
-             data.chunk().size());
-    Deliver(data.chunk());
-    return;
-  }
-  LOG_INFO("tcp unexpected packet {}:{} type={}", ip, port,
-           static_cast<int>(datagram.type()));
+  OnWanTcpPacket(ip, port, bytes);
 }
 
 void Msg::Deliver(const std::string &payload) {

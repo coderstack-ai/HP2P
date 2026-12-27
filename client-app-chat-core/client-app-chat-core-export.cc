@@ -112,6 +112,26 @@ extern "C" int ChatCoreDeleteGroup(const char *group_id) {
   return ChatCore::GetInstance().DeleteGroup(group_id);
 }
 
+extern "C" int ChatCoreSetCallHandler(ChatCoreCallFn fn, void *user) {
+  return ChatCore::GetInstance().SetCallHandler(fn, user);
+}
+
+extern "C" int ChatCoreSetStreamHandler(ChatCoreStreamFn fn, void *user) {
+  return ChatCore::GetInstance().SetStreamHandler(fn, user);
+}
+
+extern "C" int ChatCoreGetSessionObj(const char *session_id, char *obj, int capacity) {
+  return ChatCore::GetInstance().GetSessionObj(session_id, obj, capacity);
+}
+
+extern "C" int ChatCoreSendCallSignal(const char *session_id, const char *action, const char *call_id, const char *media) {
+  return ChatCore::GetInstance().SendCallSignal(session_id, action, call_id, media);
+}
+
+extern "C" int ChatCoreSendStream(const char *account_id, int kind, const uint8_t *data, uint32_t size) {
+  return ChatCore::GetInstance().SendStream(account_id, kind, data, size);
+}
+
 extern "C" int ChatCoreLastError(char *buffer, int capacity) {
   return ChatCore::GetInstance().LastError(buffer, capacity);
 }

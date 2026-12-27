@@ -24,13 +24,16 @@ public:
   bool Connect(const std::string &account_id, const std::string &ip,
                unsigned short port, bool ipv6, const std::string &via);
   bool ConnectPunched(const std::string &account_id, const std::string &ip,
-                      unsigned short port);
+                      unsigned short port, const std::string &via);
   void AttachAccepted(SSL *ssl, const std::string &ip, unsigned short port,
                       const std::string &via);
 
   bool Ready() const;
+  bool Closed() const;
   const std::string &AccountId() const;
   const std::string &Via() const;
+  const std::string &PeerIp() const;
+  unsigned short PeerPort() const;
   bool UsesPunch() const;
   bool MatchesPeer(const std::string &ip, unsigned short port) const;
 
@@ -42,6 +45,7 @@ public:
   bool SendMedia(const std::string &kind, const std::string &name,
                  const std::string &bytes);
   bool SendRealtime(int kind, const std::uint8_t *data, std::uint32_t size);
+  void Close();
 
 private:
   struct Stream {
@@ -57,6 +61,7 @@ private:
     std::string media_name;
     std::uint32_t media_total = 0;
     std::size_t media_payload_at = 0;
+    bool concluded = false;
   };
 
   bool StartClient(const std::string &account_id, const std::string &ip,
@@ -69,7 +74,6 @@ private:
   void HandleMedia(Stream &stream);
   void HandleRealtime(Stream &stream, int kind);
   void Identify(const std::string &account_id);
-  void Close();
 
   std::string local_id_;
   std::string account_id_;
@@ -82,6 +86,7 @@ private:
   bool handshake_done_ = false;
   bool identified_ = false;
   bool outbound_ = false;
+  bool closed_ = false;
   Stream control_;
   Stream audio_;
   Stream video_;
@@ -139,6 +144,8 @@ public:
                   const std::string &bytes);
   void OnWanDatagram(const std::string &ip, unsigned short port,
                      const std::string &bytes);
+  void OnWanTcpDatagram(const std::string &ip, unsigned short port,
+                        const std::string &bytes);
 
 private:
   QuicEngine();

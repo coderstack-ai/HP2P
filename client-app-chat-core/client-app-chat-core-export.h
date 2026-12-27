@@ -166,6 +166,36 @@ CHAT_CORE_API int ChatCoreSetGroupTitle(const char *group_id,
 /* 删除群组，并去掉对应会话和消息。只有创建者可以删除。成功返回 0。 */
 CHAT_CORE_API int ChatCoreDeleteGroup(const char *group_id);
 
+/* 收到通话信令。action 为 invite、accept、reject、hangup 或 busy。media 为 audio 或 video。 */
+typedef void (*ChatCoreCallFn)(const char *account_id, const char *action,
+                               const char *call_id, const char *media,
+                               void *user);
+
+/* 收到实时流。kind 为 1 音频、2 视频。data 只在回调期间有效。 */
+typedef void (*ChatCoreStreamFn)(const char *account_id, int kind,
+                                 const uint8_t *data, uint32_t size,
+                                 void *user);
+
+/* 设置通话信令回调。fn 可以为空。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetCallHandler(ChatCoreCallFn fn, void *user);
+
+/* 设置实时流回调。fn 可以为空。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetStreamHandler(ChatCoreStreamFn fn, void *user);
+
+/* 读取会话对应的好友 id 或群组 id。成功返回 0。 */
+CHAT_CORE_API int ChatCoreGetSessionObj(const char *session_id, char *obj,
+                                        int capacity);
+
+/* 向好友发送通话信令，不写入聊天记录。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSendCallSignal(const char *session_id,
+                                         const char *action,
+                                         const char *call_id,
+                                         const char *media);
+
+/* 发送一帧实时音频或视频。kind 为 1 音频、2 视频。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSendStream(const char *account_id, int kind,
+                                     const uint8_t *data, uint32_t size);
+
 /* 把最近一次错误写成 UTF-8 字符串。成功返回 0。 */
 CHAT_CORE_API int ChatCoreLastError(char *buffer, int capacity);
 

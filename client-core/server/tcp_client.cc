@@ -57,7 +57,11 @@ public:
   TcpPeerSession(TcpClient *owner, boost::asio::ip::tcp::socket socket, std::string ip, unsigned short port)
       : owner_(owner), socket_(std::move(socket)), ip_(std::move(ip)), port_(port) {}
 
-  void Start() { DoReadLength(); }
+  void Start() {
+    boost::system::error_code ec;
+    socket_.set_option(boost::asio::socket_base::keep_alive(true), ec);
+    DoReadLength();
+  }
 
   void Send(const std::string &bytes) {
     if (bytes.empty() || bytes.size() > kMaxPeerFrameBytes || closed_) {
