@@ -12,11 +12,13 @@ struct ClientInfo {
   std::string client_id;
   std::string display_name;
   std::string remote_endpoint;
-  // 客户端心跳上报的 UDP 公网 IPv4 和本机 IPv6 监听地址。未上报时为空。
+  // 客户端心跳上报的 UDP / TCP 公网 IPv4 和本机 IPv6 监听地址。未上报时为空。
   std::string ipv4;
   std::string ipv6;
+  std::string tcp_ip;
   std::uint16_t ipv4_port = 0;
   std::uint16_t ipv6_port = 0;
+  std::uint16_t tcp_port = 0;
   std::int64_t connected_at_ms = 0;
   std::int64_t last_seen_ms = 0;
   // 最近一次心跳的时间。还没收到心跳时为 0。
@@ -36,7 +38,7 @@ class ClientRegistry {
                     std::function<void(std::string)> send);
   void Touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
              const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
-             std::uint16_t ipv6_port);
+             std::uint16_t ipv6_port, const std::string& tcp_ip, std::uint16_t tcp_port);
   void Remove(const std::string& client_id, std::uint64_t token);
   void CloseAll();
 

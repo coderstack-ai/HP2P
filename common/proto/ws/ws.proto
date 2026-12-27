@@ -70,10 +70,14 @@ message PeerQuery {
 message PeerInfo {
   string client_id = 1;
   bool online = 2;
-  string ipv4 = 3;
-  uint32 ipv4_port = 4;
-  string ipv6 = 5;
-  uint32 ipv6_port = 6;
+  // 对端 UDP 公网地址。
+  string public_udp_ipv4 = 3;
+  uint32 public_udp_port = 4;
+  // 对端 TCP 公网地址。尚未上报时为空。
+  string public_tcp_ipv4 = 5;
+  uint32 public_tcp_port = 6;
+  string public_ipv6 = 7;
+  uint32 public_ipv6_port = 8;
 }
 
 message PunchRequest {
@@ -82,8 +86,10 @@ message PunchRequest {
 }
 
 message PunchNotify {
-  // 发起打洞的客户端 ID，以及它的 UDP 公网地址。
+  // 发起打洞的客户端 ID，以及它的 UDP / TCP 公网地址。
   string client_id = 1;
-  string ipv4 = 2;
-  uint32 ipv4_port = 3;
+  string public_udp_ipv4 = 2;
+  uint32 public_udp_port = 3;
+  string public_tcp_ipv4 = 4;
+  uint32 public_tcp_port = 5;
 }

@@ -180,7 +180,8 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     }
     const auto ipv4_port = heartbeat.public_udp_port() <= 65535 ? static_cast<std::uint16_t>(heartbeat.public_udp_port()) : static_cast<std::uint16_t>(0);
     const auto ipv6_port = heartbeat.ipv6_port() <= 65535 ? static_cast<std::uint16_t>(heartbeat.ipv6_port()) : static_cast<std::uint16_t>(0);
-    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_udp_ip(), ipv4_port, heartbeat.ipv6(), ipv6_port);
+    const auto tcp_port = heartbeat.public_tcp_port() <= 65535 ? static_cast<std::uint16_t>(heartbeat.public_tcp_port()) : static_cast<std::uint16_t>(0);
+    registry_->Touch(client_id_, token_, NowMs(), heartbeat.public_udp_ip(), ipv4_port, heartbeat.ipv6(), ipv6_port, heartbeat.public_tcp_ip(), tcp_port);
     // LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id_, heartbeat.public_udp_ip(), ipv4_port, heartbeat.ipv6(), ipv6_port);
     hybrid::p2p::HeartbeatAck ack;
     ack.set_server_time_ms(NowMs());
@@ -202,10 +203,12 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     ClientInfo peer;
     if (registry_->Find(query.client_id(), &peer) && peer.online) {
       info.set_online(true);
-      info.set_ipv4(peer.ipv4);
-      info.set_ipv4_port(peer.ipv4_port);
-      info.set_ipv6(peer.ipv6);
-      info.set_ipv6_port(peer.ipv6_port);
+      info.set_public_udp_ipv4(peer.ipv4);
+      info.set_public_udp_port(peer.ipv4_port);
+      info.set_public_ipv6(peer.ipv6);
+      info.set_public_ipv6_port(peer.ipv6_port);
+      info.set_public_tcp_ipv4(peer.tcp_ip);
+      info.set_public_tcp_port(peer.tcp_port);
     }
     Enqueue(EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PEER_INFO, info));
     return;
@@ -231,9 +234,11 @@ void WsSession::HandleMessage(const char *data, std::size_t size) {
     }
     hybrid::p2p::PunchNotify notify;
     notify.set_client_id(client_id_);
-    notify.set_ipv4(self.ipv4);
-    notify.set_ipv4_port(self.ipv4_port);
-    LOG_INFO("{} punch notify {} {}:{}", client_id_, request.client_id(), self.ipv4, self.ipv4_port);
+    notify.set_public_udp_ipv4(self.ipv4);
+    notify.set_public_udp_port(self.ipv4_port);
+    notify.set_public_tcp_ipv4(self.tcp_ip);
+    notify.set_public_tcp_port(self.tcp_port);
+    LOG_INFO("{} punch notify {} udp {}:{} tcp {}:{}", client_id_, request.client_id(), self.ipv4, self.ipv4_port, self.tcp_ip, self.tcp_port);
     registry_->Send(request.client_id(), EncodeMessage(hybrid::p2p::MESSAGE_TYPE_PUNCH_NOTIFY, notify));
     return;
   }

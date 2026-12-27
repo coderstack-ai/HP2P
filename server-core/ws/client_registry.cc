@@ -47,7 +47,7 @@ std::uint64_t ClientRegistry::Add(ClientInfo info, std::function<void(std::strin
 
 void ClientRegistry::Touch(const std::string& client_id, std::uint64_t token, std::int64_t now_ms,
                            const std::string& ipv4, std::uint16_t ipv4_port, const std::string& ipv6,
-                           std::uint16_t ipv6_port) {
+                           std::uint16_t ipv6_port, const std::string& tcp_ip, std::uint16_t tcp_port) {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto found = clients_.find(client_id);
   if (found == clients_.end() || found->second.token != token) {
@@ -58,6 +58,10 @@ void ClientRegistry::Touch(const std::string& client_id, std::uint64_t token, st
   if (!ipv4.empty()) {
     found->second.info.ipv4 = ipv4;
     found->second.info.ipv4_port = ipv4_port;
+  }
+  if (!tcp_ip.empty()) {
+    found->second.info.tcp_ip = tcp_ip;
+    found->second.info.tcp_port = tcp_port;
   }
   found->second.info.ipv6 = ipv6;
   if (ipv6_port != 0) {

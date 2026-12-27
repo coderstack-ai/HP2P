@@ -31,6 +31,8 @@ struct PeerInfo {
   unsigned short ipv4_port = 0;
   std::string ipv6;
   unsigned short ipv6_port = 0;
+  std::string tcp_ip;
+  unsigned short tcp_port = 0;
 };
 
 namespace beast = boost::beast;

@@ -9,12 +9,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QuicConn;
 
 // 管理消息发送。每个远程用户一条 QUIC 连接，按用户 ID 区分。
-// 优先走已建立的 QUIC，然后局域网、IPv6、UDP 打洞。
+// 优先走已建立的 QUIC，然后局域网、IPv6、UDP 打洞；UDP 打洞失败后再尝试 TCP 打洞。
 class Msg {
 public:
   static Msg &GetInstance();
@@ -65,6 +66,8 @@ private:
                                           unsigned short port);
   void OnWanPacket(const std::string &ip, unsigned short port,
                    const std::string &bytes);
+  void OnTcpPacket(const std::string &ip, unsigned short port,
+                   const std::string &bytes);
   bool EnsureQuic(const std::string &account_id, std::string *via,
                   std::string *error);
   bool ConnectQuic(const std::string &account_id, const std::string &ip,
@@ -75,6 +78,12 @@ private:
   void Punch(const PeerInfo &info);
   void PunchBack(const PeerInfo &info);
   bool PunchAndWait(const PeerInfo &info);
+  void PunchTcp(const PeerInfo &info);
+  void PunchTcpBack(const PeerInfo &info);
+  bool PunchTcpAndWait(const PeerInfo &info);
+  bool FindTcp(const std::string &account_id, std::string *ip,
+               unsigned short *port);
+  bool SendTcp(const std::string &account_id, const std::string &payload);
   void OnQuicAccepted(std::shared_ptr<QuicConn> conn);
   void PumpQuic();
   void Deliver(const std::string &payload);
@@ -90,6 +99,8 @@ private:
   std::map<std::string, std::shared_ptr<QuicConn>> quic_conns_;
   std::vector<std::shared_ptr<QuicConn>> pending_quic_;
   std::map<std::string, bool> udp_peers_;
+  std::map<std::string, bool> tcp_peers_;
+  std::map<std::string, std::pair<std::string, unsigned short>> tcp_addrs_;
   std::function<void(const std::string &)> business_handler_;
   bool started_ = false;
   bool running_ = false;

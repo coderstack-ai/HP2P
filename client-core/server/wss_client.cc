@@ -712,16 +712,20 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
     PeerInfo info;
     info.client_id = incoming.client_id();
     info.online = incoming.online();
-    info.ipv4 = incoming.ipv4();
-    info.ipv4_port = incoming.ipv4_port() <= 65535
-                         ? static_cast<unsigned short>(incoming.ipv4_port())
+    info.ipv4 = incoming.public_udp_ipv4();
+    info.ipv4_port = incoming.public_udp_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.public_udp_port())
                          : 0;
-    info.ipv6 = incoming.ipv6();
-    info.ipv6_port = incoming.ipv6_port() <= 65535
-                         ? static_cast<unsigned short>(incoming.ipv6_port())
+    info.ipv6 = incoming.public_ipv6();
+    info.ipv6_port = incoming.public_ipv6_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.public_ipv6_port())
                          : 0;
-    LOG_INFO("peer info {} online={} {}:{} [{}]:{}", info.client_id, info.online,
-             info.ipv4, info.ipv4_port, info.ipv6, info.ipv6_port);
+    info.tcp_ip = incoming.public_tcp_ipv4();
+    info.tcp_port = incoming.public_tcp_port() <= 65535
+                        ? static_cast<unsigned short>(incoming.public_tcp_port())
+                        : 0;
+    LOG_INFO("peer info {} online={} udp {}:{} tcp {}:{} [{}]:{}", info.client_id, info.online,
+             info.ipv4, info.ipv4_port, info.tcp_ip, info.tcp_port, info.ipv6, info.ipv6_port);
     {
       std::lock_guard<std::mutex> lock(peer_mu_);
       if (peer_waiting_ && peer_query_id_ == info.client_id) {
@@ -746,11 +750,15 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
     PeerInfo info;
     info.client_id = incoming.client_id();
     info.online = true;
-    info.ipv4 = incoming.ipv4();
-    info.ipv4_port = incoming.ipv4_port() <= 65535
-                         ? static_cast<unsigned short>(incoming.ipv4_port())
+    info.ipv4 = incoming.public_udp_ipv4();
+    info.ipv4_port = incoming.public_udp_port() <= 65535
+                         ? static_cast<unsigned short>(incoming.public_udp_port())
                          : 0;
-    LOG_INFO("punch notify {} {}:{}", info.client_id, info.ipv4, info.ipv4_port);
+    info.tcp_ip = incoming.public_tcp_ipv4();
+    info.tcp_port = incoming.public_tcp_port() <= 65535
+                        ? static_cast<unsigned short>(incoming.public_tcp_port())
+                        : 0;
+    LOG_INFO("punch notify {} udp {}:{} tcp {}:{}", info.client_id, info.ipv4, info.ipv4_port, info.tcp_ip, info.tcp_port);
     std::function<void(const PeerInfo &)> handler;
     {
       std::lock_guard<std::mutex> lock(peer_mu_);

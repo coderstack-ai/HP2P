@@ -3,6 +3,7 @@
 #include "logger.h"
 #include "mul.h"
 #include "quic.h"
+#include "tcp_client.h"
 #include "udp/udp.pb.h"
 #include "udp_client.h"
 #include "udp_server.h"
@@ -71,6 +72,9 @@ void Msg::Start() {
   UdpClient::GetInstance().SetHandler(
       [this](const std::string &ip, unsigned short port,
              const std::string &bytes) { OnWanPacket(ip, port, bytes); });
+  TcpClient::GetInstance().SetHandler(
+      [this](const std::string &ip, unsigned short port,
+             const std::string &bytes) { OnTcpPacket(ip, port, bytes); });
   started_ = true;
   if (IsClientId(client_id_)) {
     StartQuic();
@@ -108,12 +112,15 @@ void Msg::Shutdown() {
   QuicEngine::GetInstance().Stop();
   UdpServer::GetInstance().SetHandler(nullptr);
   UdpClient::GetInstance().SetHandler(nullptr);
+  TcpClient::GetInstance().SetHandler(nullptr);
   UdpServer::GetInstance().Stop();
   {
     std::lock_guard<std::mutex> lock(mu_);
     quic_conns_.clear();
     pending_quic_.clear();
     udp_peers_.clear();
+    tcp_peers_.clear();
+    tcp_addrs_.clear();
   }
   lan_port_ = 0;
 }
@@ -228,8 +235,8 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
     }
     return false;
   }
-  LOG_INFO("ensure quic peer {} {}:{} [{}]:{}", account_id, peer.ipv4,
-           peer.ipv4_port, peer.ipv6, peer.ipv6_port);
+  LOG_INFO("ensure quic peer {} udp {}:{} tcp {}:{} [{}]:{}", account_id, peer.ipv4,
+           peer.ipv4_port, peer.tcp_ip, peer.tcp_port, peer.ipv6, peer.ipv6_port);
   if (!peer.ipv6.empty() && peer.ipv6_port != 0) {
     LOG_INFO("ensure quic ipv6 {} [{}]:{}", account_id, peer.ipv6, peer.ipv6_port);
     if (ConnectQuic(account_id, peer.ipv6, peer.ipv6_port, true, "IPV6", false)) {
@@ -243,6 +250,17 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
   } else {
     LOG_INFO("ensure quic ipv6 miss {} [{}]:{}", account_id, peer.ipv6,
              peer.ipv6_port);
+  }
+  {
+    std::string tcp_ip;
+    unsigned short tcp_port = 0;
+    if (FindTcp(account_id, &tcp_ip, &tcp_port) &&
+        TcpClient::GetInstance().HasPeer(tcp_ip, tcp_port)) {
+      if (via != nullptr) {
+        *via = "TCP";
+      }
+      return true;
+    }
   }
   if (peer.ipv4_port != 0 && !peer.ipv4.empty()) {
     LOG_INFO("ensure quic udp punch {} {}:{}", account_id, peer.ipv4,
@@ -263,6 +281,32 @@ bool Msg::EnsureQuic(const std::string &account_id, std::string *via,
   } else {
     LOG_INFO("ensure quic udp miss {} {}:{}", account_id, peer.ipv4,
              peer.ipv4_port);
+  }
+  for (int i = 0; i < 20; ++i) {
+    std::string public_tcp_ip;
+    unsigned short public_tcp_port = 0;
+    if (WssClient::GetInstance().GetPublicTcpAddress(&public_tcp_ip,
+                                                     &public_tcp_port)) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  WssClient::GetInstance().ReportAddress();
+  if (peer.tcp_port != 0 && !peer.tcp_ip.empty()) {
+    LOG_INFO("ensure quic tcp punch {} {}:{}", account_id, peer.tcp_ip,
+             peer.tcp_port);
+    if (!PunchTcpAndWait(peer)) {
+      LOG_ERROR("ensure quic tcp punch failed {} {}:{}", account_id, peer.tcp_ip,
+                peer.tcp_port);
+    } else {
+      if (via != nullptr) {
+        *via = "TCP";
+      }
+      return true;
+    }
+  } else {
+    LOG_INFO("ensure quic tcp miss {} {}:{}", account_id, peer.tcp_ip,
+             peer.tcp_port);
   }
   if (error != nullptr) {
     *error = "无法建立连接";
@@ -287,6 +331,9 @@ std::string Msg::Send(const std::string &account_id, std::string payload) {
   }
   if (conn && conn->SendAppMessage(payload)) {
     return via.empty() ? "LAN" : via;
+  }
+  if (SendTcp(account_id, payload)) {
+    return "TCP";
   }
   throw std::runtime_error(error.empty() ? "无法建立连接" : error);
 }
@@ -366,27 +413,149 @@ void Msg::Punch(const PeerInfo &info) {
 }
 
 void Msg::PunchBack(const PeerInfo &info) {
-  if (info.ipv4.empty() || info.ipv4_port == 0) {
+  if ((info.ipv4.empty() || info.ipv4_port == 0) &&
+      (info.tcp_ip.empty() || info.tcp_port == 0)) {
     LOG_ERROR("punch notify missing address {}", info.client_id);
     return;
   }
-  LOG_INFO("punch back {} local {} remote {}:{}", info.client_id,
-           UdpClient::GetInstance().LocalPort(), info.ipv4, info.ipv4_port);
+  if (!info.ipv4.empty() && info.ipv4_port != 0) {
+    LOG_INFO("punch back {} local {} remote {}:{}", info.client_id,
+             UdpClient::GetInstance().LocalPort(), info.ipv4, info.ipv4_port);
+    std::thread([this, info] {
+      const auto deadline = std::chrono::steady_clock::now() + kPunchTimeout;
+      while (running_ && std::chrono::steady_clock::now() < deadline) {
+        Punch(info);
+        std::unique_lock<std::mutex> lock(punch_mu);
+        punch_cv.wait_for(lock, std::chrono::milliseconds(200));
+        std::lock_guard<std::mutex> peers_lock(mu_);
+        if (udp_peers_.find(info.client_id) != udp_peers_.end()) {
+          LOG_INFO("punch back ok {}", info.client_id);
+          return;
+        }
+      }
+      LOG_ERROR("punch back timeout {} {}:{}", info.client_id, info.ipv4,
+                info.ipv4_port);
+    }).detach();
+  }
+  PunchTcpBack(info);
+}
+
+void Msg::PunchTcp(const PeerInfo &info) {
+  if (info.tcp_ip.empty() || info.tcp_port == 0) {
+    return;
+  }
+  hybrid::udp::Punch punch;
+  punch.set_client_id(client_id_);
+  const auto bytes = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH, punch);
+  if (bytes.empty()) {
+    LOG_ERROR("tcp punch encode failed {} {}:{}", info.client_id, info.tcp_ip,
+              info.tcp_port);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (tcp_peers_.find(info.client_id) == tcp_peers_.end()) {
+      tcp_addrs_[info.client_id] = {info.tcp_ip, info.tcp_port};
+    }
+  }
+  LOG_INFO("tcp punch send {} local {} remote {}:{} bytes={}", info.client_id,
+           TcpClient::GetInstance().LocalPort(), info.tcp_ip, info.tcp_port,
+           bytes.size());
+  TcpClient::GetInstance().PunchTo(info.tcp_ip, info.tcp_port, bytes);
+}
+
+void Msg::PunchTcpBack(const PeerInfo &info) {
+  if (info.tcp_ip.empty() || info.tcp_port == 0) {
+    return;
+  }
+  LOG_INFO("tcp punch back {} local {} remote {}:{}", info.client_id,
+           TcpClient::GetInstance().LocalPort(), info.tcp_ip, info.tcp_port);
   std::thread([this, info] {
     const auto deadline = std::chrono::steady_clock::now() + kPunchTimeout;
     while (running_ && std::chrono::steady_clock::now() < deadline) {
-      Punch(info);
+      PunchTcp(info);
       std::unique_lock<std::mutex> lock(punch_mu);
       punch_cv.wait_for(lock, std::chrono::milliseconds(200));
       std::lock_guard<std::mutex> peers_lock(mu_);
-      if (udp_peers_.find(info.client_id) != udp_peers_.end()) {
-        LOG_INFO("punch back ok {}", info.client_id);
+      if (tcp_peers_.find(info.client_id) != tcp_peers_.end()) {
+        LOG_INFO("tcp punch back ok {}", info.client_id);
         return;
       }
     }
-    LOG_ERROR("punch back timeout {} {}:{}", info.client_id, info.ipv4,
-              info.ipv4_port);
+    LOG_ERROR("tcp punch back timeout {} {}:{}", info.client_id, info.tcp_ip,
+              info.tcp_port);
   }).detach();
+}
+
+bool Msg::PunchTcpAndWait(const PeerInfo &info) {
+  if (info.tcp_ip.empty() || info.tcp_port == 0) {
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (tcp_peers_.find(info.client_id) != tcp_peers_.end()) {
+      if (tcp_addrs_.find(info.client_id) == tcp_addrs_.end()) {
+        tcp_addrs_[info.client_id] = {info.tcp_ip, info.tcp_port};
+      }
+      return true;
+    }
+  }
+  LOG_INFO("tcp punch start {} local {} remote {}:{}", info.client_id,
+           TcpClient::GetInstance().LocalPort(), info.tcp_ip, info.tcp_port);
+  WssClient::GetInstance().RequestPunch(info.client_id);
+  const auto deadline = std::chrono::steady_clock::now() + kPunchTimeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    PunchTcp(info);
+    std::unique_lock<std::mutex> lock(punch_mu);
+    punch_cv.wait_for(lock, std::chrono::milliseconds(200));
+    std::lock_guard<std::mutex> peers_lock(mu_);
+    if (tcp_peers_.find(info.client_id) != tcp_peers_.end()) {
+      LOG_INFO("tcp punch ok {}", info.client_id);
+      return true;
+    }
+  }
+  LOG_ERROR("tcp punch timeout {} {}:{}", info.client_id, info.tcp_ip,
+            info.tcp_port);
+  return false;
+}
+
+bool Msg::FindTcp(const std::string &account_id, std::string *ip,
+                  unsigned short *port) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (tcp_peers_.find(account_id) == tcp_peers_.end()) {
+    return false;
+  }
+  const auto found = tcp_addrs_.find(account_id);
+  if (found == tcp_addrs_.end() || found->second.first.empty() ||
+      found->second.second == 0) {
+    return false;
+  }
+  if (ip != nullptr) {
+    *ip = found->second.first;
+  }
+  if (port != nullptr) {
+    *port = found->second.second;
+  }
+  return true;
+}
+
+bool Msg::SendTcp(const std::string &account_id, const std::string &payload) {
+  std::string ip;
+  unsigned short port = 0;
+  if (!FindTcp(account_id, &ip, &port) || payload.empty()) {
+    return false;
+  }
+  hybrid::udp::Data data;
+  data.set_from_id(client_id_);
+  data.set_chunk(payload);
+  const auto bytes = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_DATA, data);
+  if (bytes.empty()) {
+    LOG_ERROR("tcp send encode failed {} {}:{}", account_id, ip, port);
+    return false;
+  }
+  LOG_INFO("tcp send {} {}:{} bytes={}", account_id, ip, port, bytes.size());
+  TcpClient::GetInstance().PunchTo(ip, port, bytes);
+  return TcpClient::GetInstance().HasPeer(ip, port);
 }
 
 bool Msg::PunchAndWait(const PeerInfo &info) {
@@ -541,6 +710,73 @@ void Msg::OnUdpPacket(const std::string &ip, unsigned short port,
     return;
   }
   OnWanPacket(ip, port, bytes);
+}
+
+void Msg::OnTcpPacket(const std::string &ip, unsigned short port,
+                      const std::string &bytes) {
+  if (bytes.empty() || bytes.size() > static_cast<std::size_t>(
+                                          std::numeric_limits<int>::max())) {
+    return;
+  }
+  hybrid::udp::Datagram datagram;
+  if (!datagram.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
+    LOG_ERROR("tcp invalid packet {}:{}", ip, port);
+    return;
+  }
+
+  if (datagram.type() == hybrid::udp::DATAGRAM_TYPE_PUNCH) {
+    hybrid::udp::Punch punch;
+    if (!punch.ParseFromString(datagram.payload()) ||
+        !IsClientId(punch.client_id())) {
+      LOG_ERROR("tcp punch invalid {}:{} id={}", ip, port, punch.client_id());
+      return;
+    }
+    LOG_INFO("tcp punch recv {} {}:{}", punch.client_id(), ip, port);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      tcp_peers_[punch.client_id()] = true;
+      tcp_addrs_[punch.client_id()] = {ip, port};
+    }
+    punch_cv.notify_all();
+    hybrid::udp::Punch ack;
+    ack.set_client_id(client_id_);
+    const auto reply =
+        EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK, ack);
+    if (!reply.empty()) {
+      LOG_INFO("tcp punch ack send {} {}:{}", punch.client_id(), ip, port);
+      TcpClient::GetInstance().PunchTo(ip, port, reply);
+    }
+    return;
+  }
+  if (datagram.type() == hybrid::udp::DATAGRAM_TYPE_PUNCH_ACK) {
+    hybrid::udp::Punch ack;
+    if (!ack.ParseFromString(datagram.payload()) ||
+        !IsClientId(ack.client_id())) {
+      LOG_ERROR("tcp punch ack invalid {}:{} id={}", ip, port, ack.client_id());
+      return;
+    }
+    LOG_INFO("tcp punch ack recv {} {}:{}", ack.client_id(), ip, port);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      tcp_peers_[ack.client_id()] = true;
+      tcp_addrs_[ack.client_id()] = {ip, port};
+    }
+    punch_cv.notify_all();
+    return;
+  }
+  if (datagram.type() == hybrid::udp::DATAGRAM_TYPE_DATA) {
+    hybrid::udp::Data data;
+    if (!data.ParseFromString(datagram.payload()) || data.chunk().empty()) {
+      LOG_ERROR("tcp data invalid {}:{}", ip, port);
+      return;
+    }
+    LOG_INFO("tcp data recv {} {}:{} bytes={}", data.from_id(), ip, port,
+             data.chunk().size());
+    Deliver(data.chunk());
+    return;
+  }
+  LOG_INFO("tcp unexpected packet {}:{} type={}", ip, port,
+           static_cast<int>(datagram.type()));
 }
 
 void Msg::Deliver(const std::string &payload) {

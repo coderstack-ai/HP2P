@@ -18,9 +18,16 @@
 #include <string>
 #include <utility>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
+
 namespace {
 
 constexpr std::uint32_t kMaxFrameBytes = 2048;
+constexpr std::uint32_t kMaxPeerFrameBytes = 64 * 1024 * 1024;
 
 std::uint32_t ReadLength(const unsigned char *data) {
   return (static_cast<std::uint32_t>(data[0]) << 24) | (static_cast<std::uint32_t>(data[1]) << 16) |
@@ -34,7 +41,119 @@ void WriteLength(std::uint32_t length, unsigned char *data) {
   data[3] = static_cast<unsigned char>(length & 0xff);
 }
 
+std::string FrameBytes(const std::string &payload) {
+  std::string frame(4 + payload.size(), '\0');
+  WriteLength(static_cast<std::uint32_t>(payload.size()), reinterpret_cast<unsigned char *>(frame.data()));
+  if (!payload.empty()) {
+    std::copy(payload.begin(), payload.end(), frame.begin() + 4);
+  }
+  return frame;
+}
+
 } // namespace
+
+class TcpPeerSession : public std::enable_shared_from_this<TcpPeerSession> {
+public:
+  TcpPeerSession(TcpClient *owner, boost::asio::ip::tcp::socket socket, std::string ip, unsigned short port)
+      : owner_(owner), socket_(std::move(socket)), ip_(std::move(ip)), port_(port) {}
+
+  void Start() { DoReadLength(); }
+
+  void Send(const std::string &bytes) {
+    if (bytes.empty() || bytes.size() > kMaxPeerFrameBytes || closed_) {
+      return;
+    }
+    write_queue_.push_back(FrameBytes(bytes));
+    if (!writing_) {
+      DoWrite();
+    }
+  }
+
+  void Close() {
+    if (closed_) {
+      return;
+    }
+    closed_ = true;
+    boost::system::error_code ec;
+    socket_.close(ec);
+  }
+
+  const std::string &Ip() const { return ip_; }
+  unsigned short Port() const { return port_; }
+
+private:
+  void DoReadLength() {
+    auto self = shared_from_this();
+    boost::asio::async_read(socket_, boost::asio::buffer(length_bytes_), [this, self](const boost::system::error_code &ec, std::size_t) { OnReadLength(ec); });
+  }
+
+  void OnReadLength(const boost::system::error_code &ec) {
+    if (ec) {
+      Fail(ec);
+      return;
+    }
+    const auto length = ReadLength(length_bytes_.data());
+    if (length == 0 || length > kMaxPeerFrameBytes) {
+      LOG_INFO("tcp peer {}:{} invalid frame {}", ip_, port_, length);
+      Fail(boost::asio::error::invalid_argument);
+      return;
+    }
+    payload_.assign(length, 0);
+    DoReadPayload();
+  }
+
+  void DoReadPayload() {
+    auto self = shared_from_this();
+    boost::asio::async_read(socket_, boost::asio::buffer(payload_), [this, self](const boost::system::error_code &ec, std::size_t) { OnReadPayload(ec); });
+  }
+
+  void OnReadPayload(const boost::system::error_code &ec) {
+    if (ec) {
+      Fail(ec);
+      return;
+    }
+    owner_->OnPeerPacket(ip_, port_, std::string(payload_.data(), payload_.size()));
+    DoReadLength();
+  }
+
+  void DoWrite() {
+    if (write_queue_.empty() || closed_) {
+      writing_ = false;
+      return;
+    }
+    writing_ = true;
+    auto self = shared_from_this();
+    boost::asio::async_write(socket_, boost::asio::buffer(write_queue_.front()), [this, self](const boost::system::error_code &ec, std::size_t) {
+      if (ec) {
+        Fail(ec);
+        return;
+      }
+      write_queue_.pop_front();
+      DoWrite();
+    });
+  }
+
+  void Fail(const boost::system::error_code &ec) {
+    if (closed_) {
+      return;
+    }
+    if (ec != boost::asio::error::operation_aborted && ec != boost::asio::error::eof) {
+      LOG_INFO("tcp peer {}:{} {}", ip_, port_, ec.message());
+    }
+    Close();
+    owner_->OnPeerClosed(ip_, port_, this);
+  }
+
+  TcpClient *owner_ = nullptr;
+  boost::asio::ip::tcp::socket socket_;
+  std::string ip_;
+  unsigned short port_ = 0;
+  std::array<unsigned char, 4> length_bytes_{};
+  std::vector<char> payload_;
+  std::deque<std::string> write_queue_;
+  bool writing_ = false;
+  bool closed_ = false;
+};
 
 std::int64_t TcpClient::NowMs() const { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
@@ -51,12 +170,36 @@ bool TcpClient::IsIpv4Endpoint(const boost::asio::ip::tcp::endpoint &endpoint) c
   return address.is_v4() || (address.is_v6() && address.to_v6().is_v4_mapped());
 }
 
+std::string TcpClient::PeerKey(const std::string &ip, unsigned short port) const { return ip + ":" + std::to_string(port); }
+
+void TcpClient::EnableReuse(boost::asio::ip::tcp::socket &socket) {
+  boost::system::error_code ec;
+  socket.set_option(boost::asio::socket_base::reuse_address(true), ec);
+#ifndef _WIN32
+#ifdef SO_REUSEPORT
+  const int yes = 1;
+  setsockopt(socket.native_handle(), SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+#endif
+#endif
+}
+
+void TcpClient::EnableReuse(boost::asio::ip::tcp::acceptor &acceptor) {
+  boost::system::error_code ec;
+  acceptor.set_option(boost::asio::socket_base::reuse_address(true), ec);
+#ifndef _WIN32
+#ifdef SO_REUSEPORT
+  const int yes = 1;
+  setsockopt(acceptor.native_handle(), SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+#endif
+#endif
+}
+
 TcpClient &TcpClient::GetInstance() {
   static TcpClient instance;
   return instance;
 }
 
-TcpClient::TcpClient() : resolver_(ioc_), socket_(ioc_), timer_(ioc_) { Start(); }
+TcpClient::TcpClient() : resolver_(ioc_), socket_(ioc_), punch_acceptor_(ioc_), timer_(ioc_) { Start(); }
 
 TcpClient::~TcpClient() { StopWorker(); }
 
@@ -99,9 +242,24 @@ void TcpClient::StopWorker() {
   if (socket_.is_open()) {
     socket_.close(ec);
   }
+  if (punch_acceptor_.is_open()) {
+    punch_acceptor_.close(ec);
+  }
+  {
+    std::lock_guard<std::mutex> lock(peer_mu_);
+    for (auto &item : peers_) {
+      if (item.second) {
+        item.second->Close();
+      }
+    }
+    peers_.clear();
+    pending_peer_bytes_.clear();
+    connecting_peers_.clear();
+  }
   {
     std::lock_guard<std::mutex> lock(server_mu_);
     local_port_ = 0;
+    punch_port_ = 0;
   }
   if (worker_.joinable()) {
     worker_.join();
@@ -222,6 +380,106 @@ unsigned short TcpClient::LocalPort() const {
   return local_port_;
 }
 
+void TcpClient::SetHandler(std::function<void(const std::string &ip, unsigned short port, const std::string &bytes)> handler) {
+  std::lock_guard<std::mutex> lock(handler_mu_);
+  handler_ = std::move(handler);
+}
+
+bool TcpClient::HasPeer(const std::string &ip, unsigned short port) const {
+  std::lock_guard<std::mutex> lock(peer_mu_);
+  const auto found = peers_.find(PeerKey(ip, port));
+  return found != peers_.end() && found->second;
+}
+
+void TcpClient::PunchTo(const std::string &ip, unsigned short port, const std::string &bytes) {
+  if (ip.empty() || port == 0 || bytes.empty() || stopping_.load()) {
+    return;
+  }
+  boost::asio::post(ioc_, [this, ip, port, bytes] {
+    if (stopping_.load()) {
+      return;
+    }
+    EnsurePunchListen();
+    const auto key = PeerKey(ip, port);
+    std::shared_ptr<TcpPeerSession> session;
+    {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      const auto found = peers_.find(key);
+      if (found != peers_.end()) {
+        session = found->second;
+      }
+    }
+    if (session) {
+      session->Send(bytes);
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      pending_peer_bytes_[key].push_back(bytes);
+      if (connecting_peers_[key]) {
+        return;
+      }
+      connecting_peers_[key] = true;
+    }
+
+    unsigned short local_port = 0;
+    {
+      std::lock_guard<std::mutex> lock(server_mu_);
+      local_port = local_port_;
+    }
+    if (local_port == 0) {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      connecting_peers_[key] = false;
+      LOG_INFO("tcp punch local port missing {}:{}", ip, port);
+      return;
+    }
+
+    auto socket = std::make_shared<boost::asio::ip::tcp::socket>(ioc_);
+    boost::system::error_code ec;
+    socket->open(boost::asio::ip::tcp::v4(), ec);
+    if (ec) {
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      connecting_peers_[key] = false;
+      LOG_INFO("tcp punch open {}:{} {}", ip, port, ec.message());
+      return;
+    }
+    EnableReuse(*socket);
+    socket->bind(boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), local_port), ec);
+    if (ec) {
+      socket->close(ec);
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      connecting_peers_[key] = false;
+      LOG_INFO("tcp punch bind {}:{} local {} {}", ip, port, local_port, ec.message());
+      return;
+    }
+    boost::system::error_code address_ec;
+    const auto address = boost::asio::ip::make_address(ip, address_ec);
+    if (address_ec) {
+      socket->close(ec);
+      std::lock_guard<std::mutex> lock(peer_mu_);
+      connecting_peers_[key] = false;
+      LOG_INFO("tcp punch invalid address {}:{}", ip, port);
+      return;
+    }
+    LOG_INFO("tcp punch connect local {} remote {}:{}", local_port, ip, port);
+    socket->async_connect(boost::asio::ip::tcp::endpoint(address, port), [this, socket, ip, port, key](const boost::system::error_code &connect_ec) {
+      {
+        std::lock_guard<std::mutex> lock(peer_mu_);
+        connecting_peers_[key] = false;
+      }
+      if (connect_ec) {
+        LOG_INFO("tcp punch connect {}:{} {}", ip, port, connect_ec.message());
+        boost::system::error_code close_ec;
+        socket->close(close_ec);
+        std::lock_guard<std::mutex> lock(peer_mu_);
+        pending_peer_bytes_.erase(key);
+        return;
+      }
+      AttachPeer(ip, port, std::move(*socket));
+    });
+  });
+}
+
 void TcpClient::OpenSocket() {
   if (socket_.is_open()) {
     return;
@@ -232,6 +490,7 @@ void TcpClient::OpenSocket() {
     Fail(ec.message());
     return;
   }
+  EnableReuse(socket_);
   socket_.bind(boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), 0), ec);
   if (ec) {
     socket_.close(ec);
@@ -246,6 +505,118 @@ void TcpClient::OpenSocket() {
       local_port_ = local.port();
     }
     LOG_INFO("tcp local {}:{}", EndpointIp(local), local.port());
+    EnsurePunchListen();
+  }
+}
+
+void TcpClient::EnsurePunchListen() {
+  unsigned short local_port = 0;
+  {
+    std::lock_guard<std::mutex> lock(server_mu_);
+    local_port = local_port_;
+  }
+  if (local_port == 0 || stopping_.load()) {
+    return;
+  }
+  if (punch_acceptor_.is_open() && punch_port_ == local_port) {
+    return;
+  }
+  boost::system::error_code ec;
+  if (punch_acceptor_.is_open()) {
+    punch_acceptor_.close(ec);
+  }
+  punch_acceptor_.open(boost::asio::ip::tcp::v4(), ec);
+  if (ec) {
+    LOG_INFO("tcp punch listen open: {}", ec.message());
+    return;
+  }
+  EnableReuse(punch_acceptor_);
+  punch_acceptor_.bind(boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), local_port), ec);
+  if (ec) {
+    LOG_INFO("tcp punch listen bind {}: {}", local_port, ec.message());
+    punch_acceptor_.close(ec);
+    return;
+  }
+  punch_acceptor_.listen(boost::asio::socket_base::max_listen_connections, ec);
+  if (ec) {
+    LOG_INFO("tcp punch listen: {}", ec.message());
+    punch_acceptor_.close(ec);
+    return;
+  }
+  punch_port_ = local_port;
+  LOG_INFO("tcp punch listen {}", local_port);
+  DoAccept();
+}
+
+void TcpClient::DoAccept() {
+  if (!punch_acceptor_.is_open() || stopping_.load()) {
+    return;
+  }
+  punch_acceptor_.async_accept([this](const boost::system::error_code &ec, boost::asio::ip::tcp::socket socket) { OnAccept(ec, std::move(socket)); });
+}
+
+void TcpClient::OnAccept(const boost::system::error_code &ec, boost::asio::ip::tcp::socket socket) {
+  if (stopping_.load()) {
+    return;
+  }
+  if (ec) {
+    if (ec != boost::asio::error::operation_aborted) {
+      LOG_INFO("tcp punch accept: {}", ec.message());
+    }
+    return;
+  }
+  boost::system::error_code remote_ec;
+  const auto remote = socket.remote_endpoint(remote_ec);
+  if (remote_ec) {
+    LOG_INFO("tcp punch accept remote: {}", remote_ec.message());
+  } else {
+    const auto ip = EndpointIp(remote);
+    LOG_INFO("tcp punch accept {}:{}", ip, remote.port());
+    AttachPeer(ip, remote.port(), std::move(socket));
+  }
+  DoAccept();
+}
+
+void TcpClient::AttachPeer(const std::string &ip, unsigned short port, boost::asio::ip::tcp::socket socket) {
+  const auto key = PeerKey(ip, port);
+  auto session = std::make_shared<TcpPeerSession>(this, std::move(socket), ip, port);
+  std::deque<std::string> pending;
+  {
+    std::lock_guard<std::mutex> lock(peer_mu_);
+    const auto found = peers_.find(key);
+    if (found != peers_.end() && found->second) {
+      session->Close();
+      return;
+    }
+    peers_[key] = session;
+    pending = std::move(pending_peer_bytes_[key]);
+    pending_peer_bytes_.erase(key);
+    connecting_peers_[key] = false;
+  }
+  session->Start();
+  for (const auto &bytes : pending) {
+    session->Send(bytes);
+  }
+  LOG_INFO("tcp peer ready {}:{}", ip, port);
+}
+
+void TcpClient::OnPeerClosed(const std::string &ip, unsigned short port, TcpPeerSession *session) {
+  std::lock_guard<std::mutex> lock(peer_mu_);
+  const auto key = PeerKey(ip, port);
+  const auto found = peers_.find(key);
+  if (found != peers_.end() && found->second.get() == session) {
+    peers_.erase(found);
+  }
+}
+
+void TcpClient::OnPeerPacket(const std::string &ip, unsigned short port, const std::string &bytes) {
+  std::function<void(const std::string &, unsigned short, const std::string &)> handler;
+  {
+    std::lock_guard<std::mutex> lock(handler_mu_);
+    handler = handler_;
+  }
+  if (handler) {
+    handler(ip, port, bytes);
   }
 }
 
