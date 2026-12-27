@@ -29,5 +29,9 @@ target_link_libraries(server-core
     Boost::beast
     Threads::Threads)
 
+if(WIN32)
+  target_link_libraries(server-core PRIVATE iphlpapi ws2_32 mswsock)
+endif()
+
 set_target_properties(server-core PROPERTIES
   OUTPUT_NAME server-core)

@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "mingw-ninja",
+      "displayName": "MinGW Ninja Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MAKE_PROGRAM": "D:/ProgramData/Qt/Tools/Ninja/ninja.exe",
+        "CMAKE_PREFIX_PATH": "D:/ProgramData/Qt/6.12.1/mingw_64"
+      },
+      "environment": {
+        "PATH": "D:/ProgramData/Qt/Tools/mingw1510_64/bin;D:/ProgramData/Qt/Tools/Ninja;$penv{PATH}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "mingw-ninja",
+      "configurePreset": "mingw-ninja",
+      "jobs": 16
+    },
+    {
+      "name": "client-app-chat-core",
+      "configurePreset": "mingw-ninja",
+      "targets": ["client-app-chat-core"],
+      "jobs": 16
+    }
+  ]
+}

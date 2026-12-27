@@ -569,11 +569,23 @@ bool MakeCert(SSL_CTX *ctx) {
   X509_gmtime_adj(X509_get_notBefore(cert), 0);
   X509_gmtime_adj(X509_get_notAfter(cert), 60 * 60 * 24 * 3650);
   X509_set_pubkey(cert, pkey);
-  X509_NAME *name = X509_get_subject_name(cert);
-  X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-                             reinterpret_cast<const unsigned char *>("hp2p"), -1,
-                             -1, 0);
-  X509_set_issuer_name(cert, name);
+  X509_NAME *name = X509_NAME_new();
+  if (name == nullptr) {
+    X509_free(cert);
+    EVP_PKEY_free(pkey);
+    return false;
+  }
+  if (X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+                                 reinterpret_cast<const unsigned char *>("hp2p"),
+                                 -1, -1, 0) != 1 ||
+      X509_set_subject_name(cert, name) != 1 ||
+      X509_set_issuer_name(cert, name) != 1) {
+    X509_NAME_free(name);
+    X509_free(cert);
+    EVP_PKEY_free(pkey);
+    return false;
+  }
+  X509_NAME_free(name);
   const bool signed_ok = X509_sign(cert, pkey, EVP_sha256()) > 0;
   const bool used =
       signed_ok && SSL_CTX_use_certificate(ctx, cert) > 0 &&

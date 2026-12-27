@@ -9,16 +9,17 @@ git submodule update --init --depth 1
 ## windows 编译
 
 ```
-cmake -S . -B build `
-  -G "Visual Studio 17 2022" `
-  -A x64 `
-  "-DCMAKE_INSTALL_PREFIX=./prefix" `
-  "-DBUILD_SHARED_LIBS=OFF" `
-  "-DBUILD_TESTING=OFF" `
-  "-DBOOST_RUNTIME_LINK=shared"
+cmake -S . -B build-mingw -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/gcc.exe" `
+  -DCMAKE_CXX_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/g++.exe" `
+  -DCMAKE_INSTALL_PREFIX="D:/Projects/HP2P/thirdparty/boost/prefix-mingw" `
+  -DBUILD_SHARED_LIBS=OFF `
+  -DBUILD_TESTING=OFF `
+  -DCMAKE_CXX_STANDARD=17
 
-cmake --build build --config Release --parallel
-cmake --install build --config Release
+cmake --build build-mingw --parallel 16
+cmake --install build-mingw
 ```
 
 ## Linux编译
@@ -47,21 +48,22 @@ cd protobuf
 ## windows 编译
 
 ```
-cmake -S . -B build `
-    -G "Visual Studio 17 2022" `
-    -A x64 `
-    "-DCMAKE_INSTALL_PREFIX=./prefix" `
-    "-DCMAKE_CXX_STANDARD=17" `
-    "-DBUILD_SHARED_LIBS=OFF" `
-    "-Dprotobuf_BUILD_SHARED_LIBS=OFF" `
-    "-Dprotobuf_BUILD_TESTS=OFF" `
-    "-Dprotobuf_BUILD_EXAMPLES=OFF" `
-    "-Dprotobuf_BUILD_PROTOC_BINARIES=ON" `
-    "-Dprotobuf_MSVC_STATIC_RUNTIME=OFF" `
-    "-Dprotobuf_WITH_ZLIB=OFF"
+cmake -S . -B build-mingw -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/gcc.exe" `
+  -DCMAKE_CXX_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/g++.exe" `
+  -DCMAKE_INSTALL_PREFIX="D:/Projects/HP2P/thirdparty/protobuf/prefix-mingw"  `
+  -DBUILD_SHARED_LIBS=OFF `
+  -DBUILD_TESTING=OFF `
+  -DCMAKE_CXX_STANDARD=17 `
+  -Dprotobuf_BUILD_SHARED_LIBS=OFF `
+  -Dprotobuf_BUILD_TESTS=OFF `
+  -Dprotobuf_BUILD_EXAMPLES=OFF `
+  -Dprotobuf_BUILD_PROTOC_BINARIES=ON `
+  -Dprotobuf_WITH_ZLIB=OFF
 
-cmake --build build --config Release --parallel
-cmake --install build --config Release
+cmake --build build-mingw --parallel 16
+cmake --install build-mingw
 ```
 
 ## Linux编译
@@ -96,10 +98,14 @@ git submodule update --init --depth 1
 ## Windows 编译
 
 ```
-perl Configure VC-WIN64A --prefix=D:\openssl-install
-nmake
-nmake test
-nmake install
+# 要安装msys2，安装perl
+
+perl Configure mingw64 --prefix=D:/Projects/HP2P/thirdparty/openssl/prefix-mingw --openssldir=D:/Projects/HP2P/thirdparty/openssl/prefix-mingw/ssl
+
+mingw32-make -j16
+mingw32-make install_sw
 ```
 
 ##
+
+#

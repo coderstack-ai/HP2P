@@ -38,7 +38,7 @@ target_link_libraries(client-core
     Threads::Threads)
 
 if(WIN32)
-  target_link_libraries(client-core PRIVATE iphlpapi ws2_32 crypt32)
+  target_link_libraries(client-core PRIVATE iphlpapi ws2_32 mswsock crypt32)
 endif()
 
 set_target_properties(client-core PROPERTIES

@@ -41,7 +41,7 @@ target_link_libraries(client-app-chat-core
     Threads::Threads)
 
 if(WIN32)
-  target_link_libraries(client-app-chat-core PRIVATE iphlpapi ws2_32 crypt32 shell32 ole32)
+  target_link_libraries(client-app-chat-core PRIVATE iphlpapi ws2_32 mswsock crypt32 shell32 ole32)
 elseif(ANDROID)
   target_link_libraries(client-app-chat-core PRIVATE log m)
 else()
@@ -75,11 +75,11 @@ if(WIN32)
     list(APPEND _hp2p_openssl_hints "${OPENSSL_ROOT_DIR}/bin" "${OPENSSL_ROOT_DIR}")
   endif()
   find_file(HP2P_LIBSSL_DLL
-    NAMES libssl-3-x64.dll libssl-3.dll libssl.dll
+    NAMES libssl-4-x64.dll libssl-4.dll libssl-3-x64.dll libssl-3.dll libssl.dll
     PATHS ${_hp2p_openssl_hints}
     NO_DEFAULT_PATH)
   find_file(HP2P_LIBCRYPTO_DLL
-    NAMES libcrypto-3-x64.dll libcrypto-3.dll libcrypto.dll
+    NAMES libcrypto-4-x64.dll libcrypto-4.dll libcrypto-3-x64.dll libcrypto-3.dll libcrypto.dll
     PATHS ${_hp2p_openssl_hints}
     NO_DEFAULT_PATH)
   if(NOT HP2P_LIBSSL_DLL OR NOT HP2P_LIBCRYPTO_DLL)
