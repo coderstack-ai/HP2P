@@ -15,6 +15,7 @@ public:
   ChatCore(const ChatCore &) = delete;
   ChatCore &operator=(const ChatCore &) = delete;
 
+  int SetDataDir(const char *path);
   int Init();
   int Deinit();
   void Shutdown();
@@ -125,6 +126,7 @@ private:
   std::string display_name_;
   std::string db_dir_;
   std::string account_dir_;
+  std::string data_dir_override_;
   bool logged_in_ = false;
   std::unordered_map<std::string, IncomingMedia> incoming_media_;
   ChatCoreCallFn call_fn_ = nullptr;

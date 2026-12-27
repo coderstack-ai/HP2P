@@ -2,11 +2,6 @@
 
 ```
 git clone https://github.com/boostorg/boost.git --branch boost-1.93.0 --depth 1
-```
-
-## 拉取子模块
-
-```
 cd boost
 git submodule update --init --depth 1
 ```
@@ -89,28 +84,22 @@ cmake --install build
 
 ```
 
-# sqlite
+# OpenSSL
 
 ```
-git clone https://github.com/sqlite/sqlite.git --branch version-3.55.0 --depth 1
+git clone https://github.com/openssl/openssl.git --branch openssl-4.1.1 --depth 1
+
+cd openssl
+git submodule update --init --depth 1
 ```
 
-## windows 编译
+## Windows 编译
 
 ```
-nmake /f Makefile.msc libsqlite3.lib USE_CRT_DLL=1
-if not exist prefix\include mkdir prefix\include
-if not exist prefix\lib mkdir prefix\lib
-copy /Y sqlite3.h prefix\include\
-copy /Y libsqlite3.lib prefix\lib\
+perl Configure VC-WIN64A --prefix=D:\openssl-install
+nmake
+nmake test
+nmake install
 ```
 
-## Linux编译
-
-```
-mkdir -p build
-cd build
-../configure --prefix="$(pwd)/../prefix" --disable-shared --disable-tcl CFLAGS="-O2 -fPIC"
-make -j"$(nproc)"
-make install
-```
+##

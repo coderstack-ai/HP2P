@@ -72,6 +72,9 @@ typedef struct ChatGroup {
 
 #pragma pack(pop)
 
+/* 指定数据库和日志目录。Init 之前调用。空路径表示使用默认目录。成功返回 0。 */
+CHAT_CORE_API int ChatCoreSetDataDir(const char *path);
+
 /* 打开数据库并建表。数据库路径由内部维护。成功返回 0。 */
 CHAT_CORE_API int ChatCoreInit(void);
 

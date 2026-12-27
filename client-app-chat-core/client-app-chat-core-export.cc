@@ -2,6 +2,10 @@
 
 #include "src/chat_core.h"
 
+extern "C" int ChatCoreSetDataDir(const char *path) {
+  return ChatCore::GetInstance().SetDataDir(path);
+}
+
 extern "C" int ChatCoreInit(void) { return ChatCore::GetInstance().Init(); }
 
 extern "C" int ChatCoreDeinit(void) { return ChatCore::GetInstance().Deinit(); }

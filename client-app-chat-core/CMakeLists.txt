@@ -1,6 +1,6 @@
 enable_language(C)
 
-if(WIN32)
+if(WIN32 OR ANDROID)
   add_library(client-app-chat-core SHARED
     client-app-chat-core-export.cc
     src/chat_core.cc
@@ -42,6 +42,8 @@ target_link_libraries(client-app-chat-core
 
 if(WIN32)
   target_link_libraries(client-app-chat-core PRIVATE iphlpapi ws2_32 crypt32 shell32 ole32)
+elseif(ANDROID)
+  target_link_libraries(client-app-chat-core PRIVATE log m)
 else()
   target_link_libraries(client-app-chat-core PRIVATE ${CMAKE_DL_LIBS} m)
 endif()

@@ -438,6 +438,9 @@ void ChatCore::OnMedia(const char *account_id, const char *kind, const char *nam
 }
 
 std::string ChatCore::ResolveDataDir() const {
+  if (!data_dir_override_.empty()) {
+    return data_dir_override_;
+  }
 #ifdef _WIN32
   HMODULE module = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&ModuleAnchor), &module) ||
@@ -465,6 +468,13 @@ std::string ChatCore::ResolveDataDir() const {
   }
   return (exe.parent_path() / "data").string();
 #endif
+}
+
+int ChatCore::SetDataDir(const char *path) {
+  std::lock_guard<std::mutex> lock(mu_);
+  data_dir_override_ = path == nullptr ? std::string() : std::string(path);
+  ClearError();
+  return 0;
 }
 
 int ChatCore::Init() {
