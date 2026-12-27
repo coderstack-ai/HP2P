@@ -3,6 +3,7 @@
 #include "logger.h"
 #include "msg.h"
 #include "mul.h"
+#include "tcp_client.h"
 #include "udp_client.h"
 #include "wss_client.h"
 
@@ -31,6 +32,7 @@ extern "C" int ClientCoreInit() {
   try {
     Mul::GetInstance().Start();
     UdpClient::GetInstance().Start();
+    TcpClient::GetInstance().Start();
     WssClient::GetInstance().Start();
     Msg::GetInstance().Start();
   } catch (const std::exception &ex) {
@@ -44,6 +46,7 @@ extern "C" int ClientCoreInit() {
 extern "C" int ClientCoreDeinit() {
   try {
     WssClient::GetInstance().Shutdown();
+    TcpClient::GetInstance().Shutdown();
     UdpClient::GetInstance().Shutdown();
     Msg::GetInstance().Shutdown();
     Mul::GetInstance().Shutdown();
@@ -73,6 +76,7 @@ extern "C" int ClientCoreCreate(const char *connect_host, const char *server_nam
       });
     }
     UdpClient::GetInstance().SetServerHost(connect_host);
+    TcpClient::GetInstance().SetServerHost(connect_host);
     WssClient::GetInstance().SetClient(client_id, client_name);
     WssClient::GetInstance().SetHost(connect_host, server_name);
 

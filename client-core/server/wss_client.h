@@ -58,8 +58,12 @@ public:
 
   // UDP 心跳应答里的公网地址。
   void SetPublicAddress(const std::string &ip, unsigned short port);
-  // 读取已经拿到的公网地址。还没有时返回 false。
+  // 读取已经拿到的 UDP 公网地址。还没有时返回 false。
   bool GetPublicAddress(std::string *ip, unsigned short *port) const;
+  // TCP 心跳应答里的公网地址。
+  void SetPublicTcpAddress(const std::string &ip, unsigned short port);
+  // 读取已经拿到的 TCP 公网地址。还没有时返回 false。
+  bool GetPublicTcpAddress(std::string *ip, unsigned short *port) const;
   // 立刻向服务器上报当前地址，让对端查询能拿到最新公网端口。
   void ReportAddress();
   // 本机局域网监听端口。心跳始终上报这个端口；存在 IPv6 时它就是 IPv6 端口。
@@ -130,9 +134,11 @@ private:
   std::string client_id_;
   std::string display_name_;
   std::string public_ip_;
+  std::string public_tcp_ip_;
   std::string ipv6_address_;
   unsigned short port_ = 443;
   unsigned short public_port_ = 0;
+  unsigned short public_tcp_port_ = 0;
   unsigned short lan_port_ = 0;
   mutable std::mutex public_mu_;
   std::mutex ipv6_mu_;

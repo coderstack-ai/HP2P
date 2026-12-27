@@ -1,0 +1,114 @@
+#ifndef HYBRID_CLIENT_CORE_TCP_CLIENT_H_
+#define HYBRID_CLIENT_CORE_TCP_CLIENT_H_
+
+#include "udp/udp.pb.h"
+
+#include <boost/asio/executor_work_guard.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+// 向服务器 TCP 端口发送心跳。端口与 UDP 客户端相同。构造时创建线程，host 和 port 都设置后才开始连接。
+class TcpClient {
+public:
+  static TcpClient &GetInstance();
+
+  TcpClient(const TcpClient &) = delete;
+  TcpClient &operator=(const TcpClient &) = delete;
+
+  // 启动工作线程。已经启动时直接返回。
+  void Start();
+  // 停止工作线程并关闭套接字。
+  void Shutdown();
+  // 保存服务器主机名或地址。每次设置都会断开并用当前地址重连。
+  void SetServerHost(const std::string &host);
+  // 保存服务器 TCP 端口。每次设置都会断开并用当前地址重连。
+  void SetServerPort(unsigned short port);
+  // 本机 TCP 套接字绑定端口。尚未打开时返回 0。
+  unsigned short LocalPort() const;
+
+private:
+  // 构造时创建工作线程，线程内等待 host 和 port。
+  TcpClient();
+  ~TcpClient();
+
+  // 工作线程入口。先等待 host 和 port，再进入 IO 循环。
+  void Run();
+  void StopWorker();
+  void Fail(const std::string &reason);
+  void ArmReconnect();
+  void OnReconnect(const boost::system::error_code &ec);
+  void BeginConnect();
+  // host 或 port 更新后，丢掉当前连接并按新地址重连。
+  void Restart();
+  void DoResolve();
+  void OnResolve(std::uint64_t id, const boost::system::error_code &ec, boost::asio::ip::tcp::resolver::results_type results);
+  void DoConnect();
+  void OnConnect(std::uint64_t id, const boost::system::error_code &ec);
+  void OpenSocket();
+  void DoReadLength();
+  void OnReadLength(std::uint64_t id, const boost::system::error_code &ec);
+  void DoReadPayload();
+  void OnReadPayload(std::uint64_t id, const boost::system::error_code &ec);
+  void SendHeartbeat();
+  void ArmTimer();
+  void OnTimer(const boost::system::error_code &ec);
+  void OnServerPacket(const std::string &bytes);
+  std::int64_t NowMs() const;
+  template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) const;
+  std::string EndpointIp(const boost::asio::ip::tcp::endpoint &endpoint) const;
+  bool IsIpv4Endpoint(const boost::asio::ip::tcp::endpoint &endpoint) const;
+
+  boost::asio::io_context ioc_;
+  std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
+  boost::asio::ip::tcp::resolver resolver_;
+  boost::asio::ip::tcp::socket socket_;
+  boost::asio::steady_timer timer_;
+  std::array<unsigned char, 4> length_bytes_{};
+  std::vector<char> recv_buffer_;
+  std::vector<unsigned char> write_buffer_;
+  std::thread worker_;
+  std::condition_variable ready_cv_;
+
+  std::string server_host_;
+  std::string remote_;
+  unsigned short server_port_ = 0;
+  unsigned short local_port_ = 0;
+  boost::asio::ip::tcp::endpoint server_;
+  mutable std::mutex server_mu_;
+
+  std::atomic<bool> running_{false};
+  std::atomic<bool> closing_{false};
+  std::atomic<bool> stopping_{false};
+  std::atomic<bool> loop_started_{false};
+  std::uint64_t resolve_id_ = 0;
+  std::chrono::seconds heartbeat_interval_{10};
+  std::chrono::seconds reconnect_interval_{5};
+};
+
+template <typename Message> std::string TcpClient::EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) const {
+  hybrid::udp::Datagram datagram;
+  datagram.set_type(type);
+  datagram.set_time_ms(NowMs());
+  if (!message.SerializeToString(datagram.mutable_payload())) {
+    return {};
+  }
+  std::string bytes;
+  if (!datagram.SerializeToString(&bytes)) {
+    return {};
+  }
+  return bytes;
+}
+
+#endif

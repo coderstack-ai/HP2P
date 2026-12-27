@@ -1,6 +1,7 @@
 #include "wss_client.h"
 
 #include "udp_client.h"
+#include "tcp_client.h"
 #include "logger.h"
 #include "ws/ws.pb.h"
 
@@ -233,6 +234,33 @@ void WssClient::SetPublicAddress(const std::string& ip, unsigned short port) {
   if (changed) {
     ReportAddress();
   }
+}
+
+void WssClient::SetPublicTcpAddress(const std::string &ip, unsigned short port) {
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(public_mu_);
+    changed = public_tcp_ip_ != ip || public_tcp_port_ != port;
+    public_tcp_ip_ = ip;
+    public_tcp_port_ = port;
+  }
+  if (changed) {
+    ReportAddress();
+  }
+}
+
+bool WssClient::GetPublicTcpAddress(std::string *ip, unsigned short *port) const {
+  std::lock_guard<std::mutex> lock(public_mu_);
+  if (public_tcp_ip_.empty() || public_tcp_port_ == 0) {
+    return false;
+  }
+  if (ip != nullptr) {
+    *ip = public_tcp_ip_;
+  }
+  if (port != nullptr) {
+    *port = public_tcp_port_;
+  }
+  return true;
 }
 
 bool WssClient::GetPublicAddress(std::string *ip, unsigned short *port) const {
@@ -632,6 +660,7 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
       return;
     }
     UdpClient::GetInstance().SetServerPort(static_cast<unsigned short>(udp_port));
+    TcpClient::GetInstance().SetServerPort(static_cast<unsigned short>(udp_port));
     logged_in_.store(true);
     running_.store(true);
     {
@@ -774,11 +803,15 @@ void WssClient::SendHeartbeat() {
     return;
   }
   std::string public_ip;
+  std::string public_tcp_ip;
   unsigned short public_port = 0;
+  unsigned short public_tcp_port = 0;
   {
     std::lock_guard<std::mutex> lock(public_mu_);
     public_ip = public_ip_;
     public_port = public_port_;
+    public_tcp_ip = public_tcp_ip_;
+    public_tcp_port = public_tcp_port_;
   }
   std::string ipv6_address;
   unsigned short ipv6_port = 0;
@@ -789,8 +822,10 @@ void WssClient::SendHeartbeat() {
   }
   hybrid::p2p::Heartbeat heartbeat;
   heartbeat.set_client_time_ms(NowMs());
-  heartbeat.set_public_ip(public_ip);
-  heartbeat.set_public_port(public_port);
+  heartbeat.set_public_udp_ip(public_ip);
+  heartbeat.set_public_udp_port(public_port);
+  heartbeat.set_public_tcp_ip(public_tcp_ip);
+  heartbeat.set_public_tcp_port(public_tcp_port);
   heartbeat.set_ipv6(ipv6_address);
   heartbeat.set_ipv6_port(ipv6_port);
   const auto bytes =
@@ -804,7 +839,7 @@ void WssClient::SendHeartbeat() {
     std::lock_guard<std::mutex> lock(settings_mu_);
     client_id = client_id_;
   }
-  LOG_INFO("{} heartbeat {}:{} [{}]:{}", client_id, public_ip, public_port, ipv6_address, ipv6_port);
+  LOG_INFO("{} heartbeat udp {}:{} tcp {}:{} ipv6 [{}]:{}", client_id, public_ip, public_port, public_tcp_ip, public_tcp_port, ipv6_address, ipv6_port);
   Enqueue(bytes);
 }
 

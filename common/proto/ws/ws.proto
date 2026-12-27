@@ -41,13 +41,18 @@ message LoginAck {
 
 message Heartbeat {
   int64 client_time_ms = 1;
-  // 客户端 UDP 公网地址。尚未收到打洞应答时为空。
-  string public_ip = 2;
-  uint32 public_port = 3;
+  // 客户端 UDP 公网 IP。尚未收到 UDP 心跳应答时为空。
+  string public_udp_ip = 2;
+  // 客户端 UDP 公网端口。尚未收到 UDP 心跳应答时为 0。
+  uint32 public_udp_port = 3;
+  // 客户端 TCP 公网 IP。尚未收到 TCP 心跳应答时为空。
+  string public_tcp_ip = 4;
+  // 客户端 TCP 公网端口。尚未收到 TCP 心跳应答时为 0。
+  uint32 public_tcp_port = 5;
   // 客户端 IPv6 监听地址。没有可用 IPv6 时为空。
-  string ipv6 = 4;
+  string ipv6 = 6;
   // 客户端局域网监听端口。存在 IPv6 时，这个端口就是 IPv6 端口。
-  uint32 ipv6_port = 5;
+  uint32 ipv6_port = 7;
 }
 
 message HeartbeatAck {

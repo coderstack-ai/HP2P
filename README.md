@@ -5,7 +5,7 @@
 ```
 py -m pip install -U aqtinstall
 
-py -m aqt install-qt -O D:\Qt windows desktop 6.8.0 win64_msvc2022_64
+py -m aqt install-qt -O "D:/Qt" windows desktop 6.8.0 win64_msvc2022_64
 
 py -m aqt install-qt -O "D:/Qt" --base https://mirrors.tuna.tsinghua.edu.cn/qt windows desktop 6.8.0 win64_msvc2022_64
 ```

@@ -4,6 +4,7 @@ add_library(client-core STATIC
   user/quic/quic.cc
   server/wss_client.cc
   server/udp_client.cc
+  server/tcp_client.cc
   user/udp/udp_server.cc
   mul/mul.cc
   mul/mul_sender.cc
