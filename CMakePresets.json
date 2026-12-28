@@ -31,12 +31,17 @@
         "ANDROID_STL": "c++_shared",
         "ANDROID_SDK_ROOT": "C:/Users/Administrator/AppData/Local/Android/Sdk",
         "ANDROID_NDK_ROOT": "C:/Users/Administrator/AppData/Local/Android/Sdk/ndk/30.0.16248370",
-        "QT_ANDROID_DEPLOYMENT_TYPE": "RELEASE"
+        "QT_ANDROID_DEPLOYMENT_TYPE": "RELEASE",
+        "QT_ANDROID_SIGN_APK": true
       },
       "environment": {
         "JAVA_HOME": "D:/Program Files/Android/Android Studio/jbr",
         "ANDROID_SDK_ROOT": "C:/Users/Administrator/AppData/Local/Android/Sdk",
         "ANDROID_NDK_ROOT": "C:/Users/Administrator/AppData/Local/Android/Sdk/ndk/30.0.16248370",
+        "QT_ANDROID_KEYSTORE_PATH": "D:/Projects/HP2P/client-app-chat/android/hp2pchat.keystore",
+        "QT_ANDROID_KEYSTORE_ALIAS": "hp2pchat",
+        "QT_ANDROID_KEYSTORE_STORE_PASS": "123456",
+        "QT_ANDROID_KEYSTORE_KEY_PASS": "123456",
         "PATH": "D:/Program Files/Android/Android Studio/jbr/bin;D:/ProgramData/Qt/Tools/Ninja;C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools;$penv{PATH}"
       }
     }
