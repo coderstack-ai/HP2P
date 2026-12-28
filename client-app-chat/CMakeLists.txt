@@ -11,6 +11,7 @@ endif()
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 qt_policy(SET QTP0001 NEW)
+qt_policy(SET QTP0002 NEW)
 qt_policy(SET QTP0004 NEW)
 
 qt_add_executable(client-app-chat
@@ -48,9 +49,23 @@ target_link_libraries(client-app-chat PRIVATE
   Qt6::Multimedia)
 
 if(WIN32)
+  enable_language(RC)
+  set(HP2P_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ico/HP2PChat.ico")
+  if(NOT EXISTS "${HP2P_ICON_FILE}")
+    message(FATAL_ERROR "未找到应用图标: ${HP2P_ICON_FILE}")
+  endif()
+  file(TO_NATIVE_PATH "${HP2P_ICON_FILE}" HP2P_ICON_NATIVE)
+  string(REPLACE "\\" "\\\\" HP2P_ICON_RC "${HP2P_ICON_NATIVE}")
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/windows/HP2PChat.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat.rc"
+    @ONLY)
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat.rc"
+    APPEND PROPERTY OBJECT_DEPENDS "${HP2P_ICON_FILE}")
   set_target_properties(client-app-chat PROPERTIES
     OUTPUT_NAME HP2PChat
     WIN32_EXECUTABLE TRUE)
+  target_sources(client-app-chat PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat.rc")
   target_link_libraries(client-app-chat PRIVATE dwmapi gdi32)
 endif()
 
@@ -63,11 +78,31 @@ endif()
 
 if(ANDROID)
   set_target_properties(client-app-chat PROPERTIES
-    QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
+    QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
+    QT_ANDROID_MIN_SDK_VERSION 28
+    QT_ANDROID_TARGET_SDK_VERSION 37
+    QT_ANDROID_COMPILE_SDK_VERSION "android-37.0"
+    QT_ANDROID_VERSION_NAME "1.0"
+    QT_ANDROID_VERSION_CODE 1
+    QT_ANDROID_APP_NAME "HP2PChat"
+    QT_ANDROID_PACKAGE_NAME "com.hp2p.chat"
+    QT_ANDROID_APP_ICON "@mipmap/ic_launcher")
   add_dependencies(client-app-chat client-app-chat-core)
   set_property(TARGET client-app-chat APPEND PROPERTY
     QT_ANDROID_EXTRA_LIBS
       "$<TARGET_FILE:client-app-chat-core>")
+  # Qt 要到目录配置结束才创建 client-app-chat_make_apk。
+  # 这里直接依赖 androiddeployqt 生成的 APK 文件，打包完成后复制到安装目录。
+  set(_hp2p_built_apk "${CMAKE_CURRENT_BINARY_DIR}/android-build/client-app-chat.apk")
+  add_custom_target(hp2p_copy_apk ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${HYBRID_INSTALL_DIR}/client-app-chat"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_hp2p_built_apk}"
+            "${HYBRID_INSTALL_DIR}/client-app-chat/HP2PChat.apk"
+    DEPENDS "${_hp2p_built_apk}"
+    COMMENT "Copy HP2PChat.apk to install-android/client-app-chat"
+    VERBATIM)
+  unset(_hp2p_built_apk)
 endif()
 
 if(IOS)
@@ -81,19 +116,51 @@ if(WIN32)
     get_filename_component(_hp2p_qt_bin "${_hp2p_qmake}" DIRECTORY)
     find_program(HP2P_WINDEPLOYQT windeployqt HINTS "${_hp2p_qt_bin}")
   endif()
+  find_program(HP2P_ISCC ISCC
+    HINTS "D:/Program Files/Inno Setup 7"
+    NO_DEFAULT_PATH)
+  if(NOT HP2P_WINDEPLOYQT)
+    message(FATAL_ERROR "未找到 windeployqt")
+  endif()
+  if(NOT HP2P_ISCC)
+    message(FATAL_ERROR "未找到 Inno Setup 7: D:/Program Files/Inno Setup 7/ISCC.exe")
+  endif()
   add_custom_command(TARGET client-app-chat POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:client-app-chat-core>"
             "$<TARGET_FILE_DIR:client-app-chat>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HP2P_LIBSSL_DLL}"
+            "$<TARGET_FILE_DIR:client-app-chat>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HP2P_LIBCRYPTO_DLL}"
+            "$<TARGET_FILE_DIR:client-app-chat>"
+    COMMAND "${HP2P_WINDEPLOYQT}"
+            --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
+            --no-translations
+            "$<TARGET_FILE:client-app-chat>"
+    COMMENT "Deploy HP2PChat with windeployqt"
     VERBATIM)
-  if(HP2P_WINDEPLOYQT)
-    add_custom_command(TARGET client-app-chat POST_BUILD
-      COMMAND "${HP2P_WINDEPLOYQT}"
-              --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
-              --no-translations
-              "$<TARGET_FILE:client-app-chat>"
-      VERBATIM)
-  endif()
+  set(_hp2p_setup_exe "$<TARGET_FILE_DIR:client-app-chat>/HP2PChat-Setup.exe")
+  add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat-Setup.stamp"
+    COMMAND "${CMAKE_COMMAND}"
+            "-DHP2P_ISCC=${HP2P_ISCC}"
+            "-DHP2P_ISS=${CMAKE_CURRENT_SOURCE_DIR}/windows/HP2PChat.iss"
+            "-DHP2P_ICON=${HP2P_ICON_FILE}"
+            "-DHP2P_SOURCE_DIR=$<TARGET_FILE_DIR:client-app-chat>"
+            "-DHP2P_OUTPUT_DIR=$<TARGET_FILE_DIR:client-app-chat>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_win.cmake"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat-Setup.stamp"
+    DEPENDS client-app-chat
+            "${HP2P_ICON_FILE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows/HP2PChat.iss"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_win.cmake"
+    COMMENT "Package HP2PChat-Setup.exe with Inno Setup 7"
+    VERBATIM)
+  add_custom_target(hp2p_package_win ALL
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat-Setup.stamp")
+  unset(_hp2p_setup_exe)
   unset(_hp2p_qmake)
   unset(_hp2p_qt_bin)
 endif()

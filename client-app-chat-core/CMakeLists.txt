@@ -85,6 +85,8 @@ if(WIN32)
   if(NOT HP2P_LIBSSL_DLL OR NOT HP2P_LIBCRYPTO_DLL)
     message(FATAL_ERROR "未找到 OpenSSL 运行库 DLL")
   endif()
+  set(HP2P_LIBSSL_DLL "${HP2P_LIBSSL_DLL}" CACHE FILEPATH "OpenSSL SSL DLL" FORCE)
+  set(HP2P_LIBCRYPTO_DLL "${HP2P_LIBCRYPTO_DLL}" CACHE FILEPATH "OpenSSL Crypto DLL" FORCE)
   add_custom_command(TARGET client-app-chat-core POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HP2P_LIBSSL_DLL}" "$<TARGET_FILE_DIR:client-app-chat-core>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HP2P_LIBCRYPTO_DLL}" "$<TARGET_FILE_DIR:client-app-chat-core>"

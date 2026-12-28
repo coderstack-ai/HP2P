@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 
 # Windows 默认使用 Qt 自带的 MinGW。编译器必须在 project() 之前指定。
-if(CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER)
+# 安卓交叉编译会传入 toolchain 文件，这时不能改成主机上的 MinGW。
+if(CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER AND NOT CMAKE_TOOLCHAIN_FILE)
   set(_hybrid_mingw_bin "D:/ProgramData/Qt/Tools/mingw1510_64/bin")
   if(EXISTS "${_hybrid_mingw_bin}/gcc.exe" AND EXISTS "${_hybrid_mingw_bin}/g++.exe")
     set(CMAKE_C_COMPILER "${_hybrid_mingw_bin}/gcc.exe" CACHE FILEPATH "C compiler")
@@ -75,25 +76,51 @@ message(STATUS "  系统: ${HYBRID_OS}")
 message(STATUS "  架构: ${HYBRID_ARCH}")
 message(STATUS "  位数: ${HYBRID_BITS}")
 
-# 可执行文件、动态库和静态库都生成到源码树的 install 目录。
+# 可执行文件、动态库和静态库按平台放到各自的安装目录。
+# Windows 64 位放到 install-win64，安卓放到 install-android。
+# 每个目标再进自己的子目录，例如 install-win64/client-app-chat。
 # 多配置生成器默认会再套一层 Release/Debug，这里按配置写死，避免多出这一层。
-set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install")
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${HYBRID_INSTALL_DIR}")
-foreach(_hybrid_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
-  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
-  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${_hybrid_cfg} "${HYBRID_INSTALL_DIR}")
-endforeach()
-unset(_hybrid_cfg)
+if(ANDROID)
+  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install-android")
+elseif(WIN32)
+  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install-win64")
+else()
+  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install")
+endif()
+
+function(hybrid_set_target_output target folder)
+  if(NOT TARGET "${target}")
+    return()
+  endif()
+  set(_hybrid_out "${HYBRID_INSTALL_DIR}/${folder}")
+  set_target_properties("${target}" PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${_hybrid_out}"
+    LIBRARY_OUTPUT_DIRECTORY "${_hybrid_out}"
+    ARCHIVE_OUTPUT_DIRECTORY "${_hybrid_out}")
+  foreach(_hybrid_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set_target_properties("${target}" PROPERTIES
+      "RUNTIME_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}"
+      "LIBRARY_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}"
+      "ARCHIVE_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}")
+  endforeach()
+endfunction()
 
 if(MSVC)
   # /bigobj：Boost.Beast 等重模板翻译单元会超过 COFF 的 65535 节上限（C1128）。
   add_compile_options(/utf-8 /bigobj)
 endif()
 
-if(MINGW)
+if(ANDROID)
+  if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR "当前只准备了 arm64-v8a 的安卓第三方库，收到 ANDROID_ABI=${ANDROID_ABI}")
+  endif()
+  set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-android-arm64")
+  set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-android-arm64")
+  set(OPENSSL_ROOT_DIR "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix-android-arm64"
+      CACHE PATH "OpenSSL root" FORCE)
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+elseif(MINGW)
   set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-mingw")
   set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-mingw")
   if(NOT OPENSSL_ROOT_DIR)
@@ -110,7 +137,7 @@ endif()
 if(NOT EXISTS "${HYBRID_PROTOBUF_PREFIX}")
   message(FATAL_ERROR "未找到 Protobuf 安装目录: ${HYBRID_PROTOBUF_PREFIX}")
 endif()
-if(MINGW AND NOT EXISTS "${OPENSSL_ROOT_DIR}")
+if((MINGW OR ANDROID) AND NOT EXISTS "${OPENSSL_ROOT_DIR}")
   message(FATAL_ERROR "未找到 OpenSSL 安装目录: ${OPENSSL_ROOT_DIR}")
 endif()
 
@@ -118,10 +145,32 @@ list(PREPEND CMAKE_PREFIX_PATH "${HYBRID_BOOST_PREFIX}" "${HYBRID_PROTOBUF_PREFI
 if(OPENSSL_ROOT_DIR)
   list(PREPEND CMAKE_PREFIX_PATH "${OPENSSL_ROOT_DIR}")
 endif()
+if(ANDROID)
+  # NDK 默认只在 sysroot 里找包，第三方前缀要显式加进查找根目录。
+  list(APPEND CMAKE_FIND_ROOT_PATH
+    "${HYBRID_BOOST_PREFIX}"
+    "${HYBRID_PROTOBUF_PREFIX}"
+    "${OPENSSL_ROOT_DIR}")
+endif()
 
 find_package(Boost CONFIG REQUIRED COMPONENTS beast)
 find_package(protobuf CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+
+# 交叉编译安卓时，生成代码必须用主机上的 protoc，不能跑目标机上的编译器。
+if(ANDROID)
+  set(_hp2p_host_protoc "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-mingw/bin/protoc.exe")
+  if(NOT EXISTS "${_hp2p_host_protoc}")
+    message(FATAL_ERROR "未找到主机 protoc: ${_hp2p_host_protoc}")
+  endif()
+  set(Protobuf_PROTOC_EXECUTABLE "${_hp2p_host_protoc}" CACHE FILEPATH "Host protoc" FORCE)
+  if(NOT TARGET protobuf::protoc)
+    add_executable(protobuf::protoc IMPORTED GLOBAL)
+  endif()
+  set_property(TARGET protobuf::protoc PROPERTY IMPORTED_LOCATION "${_hp2p_host_protoc}")
+  set_property(TARGET protobuf::protoc PROPERTY IMPORTED_LOCATION_RELEASE "${_hp2p_host_protoc}")
+  unset(_hp2p_host_protoc)
+endif()
 
 add_subdirectory(common)
 if(NOT ANDROID)
@@ -130,3 +179,101 @@ endif()
 add_subdirectory(client-core)
 add_subdirectory(client-app-chat-core)
 add_subdirectory(client-app-chat)
+
+hybrid_set_target_output(hybrid_common common)
+hybrid_set_target_output(hybrid_proto common)
+hybrid_set_target_output(server-core server-core)
+hybrid_set_target_output(client-core client-core)
+hybrid_set_target_output(client-app-chat-core client-app-chat-core)
+hybrid_set_target_output(client-app-chat client-app-chat)
+
+# Windows 主机上如果装了 Android Studio，就额外生成安卓工程。
+# 安卓必须单独用 NDK 配置，不能和当前的 Windows 编译共用一个构建目录。
+if(CMAKE_HOST_WIN32 AND NOT ANDROID)
+  set(_hp2p_android_studio "")
+  foreach(_hp2p_studio_dir
+      "D:/Program Files/Android/Android Studio"
+      "C:/Program Files/Android/Android Studio"
+      "$ENV{ProgramFiles}/Android/Android Studio"
+      "$ENV{LOCALAPPDATA}/Programs/Android Studio")
+    if(EXISTS "${_hp2p_studio_dir}/bin/studio64.exe")
+      set(_hp2p_android_studio "${_hp2p_studio_dir}")
+      break()
+    endif()
+  endforeach()
+
+  if(_hp2p_android_studio STREQUAL "")
+    message(STATUS "未检测到 Android Studio，跳过安卓生成")
+  else()
+    set(_hp2p_android_sdk "")
+    foreach(_hp2p_sdk_dir
+        "$ENV{ANDROID_SDK_ROOT}"
+        "$ENV{ANDROID_HOME}"
+        "$ENV{LOCALAPPDATA}/Android/Sdk"
+        "C:/Users/Administrator/AppData/Local/Android/Sdk")
+      if(NOT _hp2p_sdk_dir STREQUAL "" AND EXISTS "${_hp2p_sdk_dir}/platform-tools")
+        set(_hp2p_android_sdk "${_hp2p_sdk_dir}")
+        break()
+      endif()
+    endforeach()
+
+    set(_hp2p_android_ndk "")
+    if(NOT _hp2p_android_sdk STREQUAL "" AND EXISTS "${_hp2p_android_sdk}/ndk/30.0.16248370")
+      set(_hp2p_android_ndk "${_hp2p_android_sdk}/ndk/30.0.16248370")
+    elseif(NOT _hp2p_android_sdk STREQUAL "" AND EXISTS "${_hp2p_android_sdk}/ndk")
+      file(GLOB _hp2p_ndk_dirs LIST_DIRECTORIES true "${_hp2p_android_sdk}/ndk/*")
+      list(SORT _hp2p_ndk_dirs)
+      list(REVERSE _hp2p_ndk_dirs)
+      foreach(_hp2p_ndk_dir ${_hp2p_ndk_dirs})
+        if(EXISTS "${_hp2p_ndk_dir}/build/cmake/android.toolchain.cmake")
+          set(_hp2p_android_ndk "${_hp2p_ndk_dir}")
+          break()
+        endif()
+      endforeach()
+      unset(_hp2p_ndk_dirs)
+      unset(_hp2p_ndk_dir)
+    endif()
+
+    set(_hp2p_android_qt "D:/ProgramData/Qt/6.12.1/android_arm64_v8a")
+    set(_hp2p_android_ready TRUE)
+    if(NOT EXISTS "${_hp2p_android_studio}/jbr/bin/java.exe")
+      message(STATUS "已检测到 Android Studio，但未找到自带 JDK，跳过安卓生成")
+      set(_hp2p_android_ready FALSE)
+    endif()
+    if(_hp2p_android_sdk STREQUAL "" OR _hp2p_android_ndk STREQUAL "" OR NOT EXISTS "${_hp2p_android_ndk}")
+      message(STATUS "已检测到 Android Studio，但未找到 Android SDK/NDK，跳过安卓生成")
+      set(_hp2p_android_ready FALSE)
+    endif()
+    if(NOT EXISTS "${_hp2p_android_qt}/lib/cmake/Qt6/qt.toolchain.cmake")
+      message(STATUS "已检测到 Android Studio，但未找到 Qt 安卓套件，跳过安卓生成")
+      set(_hp2p_android_ready FALSE)
+    endif()
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-android-arm64"
+       OR NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-android-arm64"
+       OR NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix-android-arm64")
+      message(STATUS "已检测到 Android Studio，但未找到安卓第三方库，跳过安卓生成")
+      set(_hp2p_android_ready FALSE)
+    endif()
+
+    if(_hp2p_android_ready)
+      message(STATUS "已检测到 Android Studio: ${_hp2p_android_studio}")
+      message(STATUS "  安卓编译目录: ${CMAKE_SOURCE_DIR}/build-android")
+      message(STATUS "  安卓安装目录: ${CMAKE_SOURCE_DIR}/install-android")
+      add_custom_target(android-arm64 ALL
+        COMMAND "${CMAKE_COMMAND}" --preset android-arm64
+        COMMAND "${CMAKE_COMMAND}" --build --preset android-arm64 --parallel 16
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        COMMENT "Generate Android in build-android and install-android"
+        VERBATIM
+        USES_TERMINAL)
+    endif()
+  endif()
+
+  unset(_hp2p_android_studio)
+  unset(_hp2p_studio_dir)
+  unset(_hp2p_android_sdk)
+  unset(_hp2p_sdk_dir)
+  unset(_hp2p_android_ndk)
+  unset(_hp2p_android_qt)
+  unset(_hp2p_android_ready)
+endif()

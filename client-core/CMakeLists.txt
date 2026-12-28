@@ -42,4 +42,5 @@ if(WIN32)
 endif()
 
 set_target_properties(client-core PROPERTIES
-  OUTPUT_NAME client-core)
+  OUTPUT_NAME client-core
+  POSITION_INDEPENDENT_CODE ON)

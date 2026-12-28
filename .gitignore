@@ -1,5 +1,6 @@
 .cache
 .vscode
-build
-install
-Qt
+build-android
+build-win64
+install-android
+install-win64

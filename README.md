@@ -31,3 +31,9 @@ sudo apt install -y libssl-dev
 cmake -S . -B build
 cmake --build build --parallel $(nproc)
 ```
+
+## 安卓签名生成
+
+```
+ & "D:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -v -keystore D:\Projects\HP2P\client-app-chat\android\hp2pchat.keystore -alias hp2pchat -keyalg RSA -keysize 2048 -validity 10000
+```
