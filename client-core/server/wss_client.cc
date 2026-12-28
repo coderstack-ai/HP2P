@@ -28,6 +28,12 @@
 #include <sys/socket.h>
 #endif
 
+#if defined(__ANDROID__)
+#include <dirent.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
+#endif
+
 std::int64_t WssClient::NowMs() const {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
@@ -140,6 +146,44 @@ void WssClient::LoadVerifyCerts() {
     X509_free(cert);
   }
   CertCloseStore(store, 0);
+#elif defined(__ANDROID__)
+  X509_STORE *certs = SSL_CTX_get_cert_store(ssl_ctx_.native_handle());
+  const char *directories[] = {
+      "/apex/com.android.conscrypt/cacerts",
+      "/system/etc/security/cacerts",
+  };
+  int loaded = 0;
+  for (const char *directory : directories) {
+    DIR *dir = opendir(directory);
+    if (dir == nullptr) {
+      continue;
+    }
+    while (dirent *entry = readdir(dir)) {
+      if (entry->d_name[0] == '.') {
+        continue;
+      }
+      const std::string path =
+          std::string(directory) + "/" + entry->d_name;
+      FILE *file = fopen(path.c_str(), "rb");
+      if (file == nullptr) {
+        continue;
+      }
+      X509 *cert = PEM_read_X509(file, nullptr, nullptr, nullptr);
+      fclose(file);
+      if (cert == nullptr) {
+        ERR_clear_error();
+        continue;
+      }
+      if (X509_STORE_add_cert(certs, cert) == 1) {
+        ++loaded;
+      } else {
+        ERR_clear_error();
+      }
+      X509_free(cert);
+    }
+    closedir(dir);
+  }
+  LOG_INFO("loaded android system CA certificates: {}", loaded);
 #endif
 }
 
