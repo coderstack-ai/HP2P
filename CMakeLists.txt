@@ -110,30 +110,29 @@ if(MSVC)
   add_compile_options(/utf-8 /bigobj)
 endif()
 
-if(ANDROID)
-  if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
-    message(FATAL_ERROR "当前只准备了 arm64-v8a 的安卓第三方库，收到 ANDROID_ABI=${ANDROID_ABI}")
-  endif()
-  set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-android-arm64")
-  set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-android-arm64")
-  set(OPENSSL_ROOT_DIR "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix-android-arm64"
-      CACHE PATH "OpenSSL root" FORCE)
+# 第三方库按 thirdparty/README.md 安装到各平台的 build-*/install。
+if(HYBRID_OS STREQUAL "windows" AND HYBRID_ARCH STREQUAL "x86" AND HYBRID_BITS EQUAL 64)
+  set(HYBRID_TP_BUILD "build-x86-win64")
+elseif(HYBRID_OS STREQUAL "android" AND HYBRID_ARCH STREQUAL "arm" AND HYBRID_BITS EQUAL 64)
+  set(HYBRID_TP_BUILD "build-arm64-android")
+elseif(HYBRID_OS STREQUAL "linux" AND HYBRID_ARCH STREQUAL "x86" AND HYBRID_BITS EQUAL 64)
+  set(HYBRID_TP_BUILD "build-x86-linux64")
+elseif(HYBRID_OS STREQUAL "macos" AND HYBRID_ARCH STREQUAL "arm" AND HYBRID_BITS EQUAL 64)
+  set(HYBRID_TP_BUILD "build-arm64-mac")
+elseif(HYBRID_OS STREQUAL "ios" AND HYBRID_ARCH STREQUAL "arm" AND HYBRID_BITS EQUAL 64)
+  set(HYBRID_TP_BUILD "build-arm64-iphone")
+else()
+  message(FATAL_ERROR
+    "未准备该平台的第三方库: ${HYBRID_PLATFORM}。请按 thirdparty/README.md 编译对应的 build-* 目录。")
+endif()
+
+set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/${HYBRID_TP_BUILD}/install")
+set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/${HYBRID_TP_BUILD}/install")
+set(OPENSSL_ROOT_DIR "${CMAKE_SOURCE_DIR}/thirdparty/openssl/${HYBRID_TP_BUILD}/install"
+    CACHE PATH "OpenSSL root" FORCE)
+if(ANDROID OR IOS)
   set(OPENSSL_USE_STATIC_LIBS TRUE)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-elseif(MINGW)
-  set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-mingw")
-  set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-mingw")
-  if(NOT OPENSSL_ROOT_DIR)
-    set(OPENSSL_ROOT_DIR "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix-mingw"
-        CACHE PATH "OpenSSL root" FORCE)
-  endif()
-else()
-  set(HYBRID_BOOST_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix")
-  set(HYBRID_PROTOBUF_PREFIX "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix")
-  if(NOT OPENSSL_ROOT_DIR)
-    set(OPENSSL_ROOT_DIR "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix"
-        CACHE PATH "OpenSSL root" FORCE)
-  endif()
 endif()
 if(NOT EXISTS "${HYBRID_BOOST_PREFIX}")
   message(FATAL_ERROR "未找到 Boost 安装目录: ${HYBRID_BOOST_PREFIX}")
@@ -148,12 +147,45 @@ if(NOT EXISTS "${OPENSSL_ROOT_DIR}/include/openssl/quic.h")
   message(FATAL_ERROR
     "OpenSSL 缺少 openssl/quic.h，请使用 thirdparty/openssl 编译安装到: ${OPENSSL_ROOT_DIR}")
 endif()
-# 旧的构建目录可能还缓存着系统 OpenSSL。没有 QUIC 头文件时清掉，重新按 OPENSSL_ROOT_DIR 查找。
-if(OPENSSL_INCLUDE_DIR AND NOT EXISTS "${OPENSSL_INCLUDE_DIR}/openssl/quic.h")
-  unset(OPENSSL_INCLUDE_DIR CACHE)
-  unset(OPENSSL_SSL_LIBRARY CACHE)
-  unset(OPENSSL_CRYPTO_LIBRARY CACHE)
+# FindOpenSSL 还会缓存 LIB_EAY / SSL_EAY。旧的 prefix-mingw 路径必须一起清掉。
+set(_hp2p_openssl_stale FALSE)
+file(TO_CMAKE_PATH "${OPENSSL_ROOT_DIR}" _hp2p_openssl_root)
+foreach(_hp2p_ossl_var
+    OPENSSL_INCLUDE_DIR
+    OPENSSL_CRYPTO_LIBRARY
+    OPENSSL_SSL_LIBRARY
+    LIB_EAY
+    SSL_EAY
+    LIB_EAY_DEBUG
+    LIB_EAY_RELEASE
+    SSL_EAY_DEBUG
+    SSL_EAY_RELEASE)
+  if(${_hp2p_ossl_var})
+    file(TO_CMAKE_PATH "${${_hp2p_ossl_var}}" _hp2p_ossl_cached)
+    if(NOT _hp2p_ossl_cached MATCHES "^${_hp2p_openssl_root}" OR
+       NOT EXISTS "${${_hp2p_ossl_var}}")
+      set(_hp2p_openssl_stale TRUE)
+    endif()
+  endif()
+endforeach()
+if(_hp2p_openssl_stale)
+  foreach(_hp2p_ossl_var
+      OPENSSL_INCLUDE_DIR
+      OPENSSL_CRYPTO_LIBRARY
+      OPENSSL_SSL_LIBRARY
+      LIB_EAY
+      SSL_EAY
+      LIB_EAY_DEBUG
+      LIB_EAY_RELEASE
+      SSL_EAY_DEBUG
+      SSL_EAY_RELEASE)
+    unset(${_hp2p_ossl_var} CACHE)
+  endforeach()
 endif()
+unset(_hp2p_openssl_stale)
+unset(_hp2p_openssl_root)
+unset(_hp2p_ossl_var)
+unset(_hp2p_ossl_cached)
 if(UNIX AND NOT ANDROID)
   foreach(_hp2p_ossl_libdir lib lib64)
     if(EXISTS "${OPENSSL_ROOT_DIR}/${_hp2p_ossl_libdir}")
@@ -163,11 +195,31 @@ if(UNIX AND NOT ANDROID)
   endforeach()
   unset(_hp2p_ossl_libdir)
 endif()
+message(STATUS "  Boost: ${HYBRID_BOOST_PREFIX}")
+message(STATUS "  Protobuf: ${HYBRID_PROTOBUF_PREFIX}")
 message(STATUS "  OpenSSL: ${OPENSSL_ROOT_DIR}")
 
 list(PREPEND CMAKE_PREFIX_PATH "${HYBRID_BOOST_PREFIX}" "${HYBRID_PROTOBUF_PREFIX}")
 if(OPENSSL_ROOT_DIR)
   list(PREPEND CMAKE_PREFIX_PATH "${OPENSSL_ROOT_DIR}")
+endif()
+if(Boost_DIR)
+  file(TO_CMAKE_PATH "${Boost_DIR}" _hp2p_boost_dir)
+  file(TO_CMAKE_PATH "${HYBRID_BOOST_PREFIX}" _hp2p_boost_root)
+  if(NOT _hp2p_boost_dir MATCHES "^${_hp2p_boost_root}")
+    unset(Boost_DIR CACHE)
+  endif()
+  unset(_hp2p_boost_dir)
+  unset(_hp2p_boost_root)
+endif()
+if(protobuf_DIR)
+  file(TO_CMAKE_PATH "${protobuf_DIR}" _hp2p_protobuf_dir)
+  file(TO_CMAKE_PATH "${HYBRID_PROTOBUF_PREFIX}" _hp2p_protobuf_root)
+  if(NOT _hp2p_protobuf_dir MATCHES "^${_hp2p_protobuf_root}")
+    unset(protobuf_DIR CACHE)
+  endif()
+  unset(_hp2p_protobuf_dir)
+  unset(_hp2p_protobuf_root)
 endif()
 if(ANDROID)
   # NDK 默认只在 sysroot 里找包，第三方前缀要显式加进查找根目录。
@@ -179,11 +231,20 @@ endif()
 
 find_package(Boost CONFIG REQUIRED COMPONENTS beast)
 find_package(protobuf CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
-# 交叉编译安卓时，生成代码必须用主机上的 protoc，不能跑目标机上的编译器。
-if(ANDROID)
-  set(_hp2p_host_protoc "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-mingw/bin/protoc.exe")
+# 交叉编译时，生成代码必须用主机上的 protoc，不能跑目标机上的编译器。
+if(ANDROID OR IOS)
+  if(CMAKE_HOST_WIN32)
+    set(_hp2p_host_protoc "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/build-x86-win64/install/bin/protoc.exe")
+  elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    set(_hp2p_host_protoc "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/build-x86-linux64/install/bin/protoc")
+  elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(_hp2p_host_protoc "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/build-arm64-mac/install/bin/protoc")
+  else()
+    message(FATAL_ERROR "未准备该主机的 protoc: ${CMAKE_HOST_SYSTEM_NAME}")
+  endif()
   if(NOT EXISTS "${_hp2p_host_protoc}")
     message(FATAL_ERROR "未找到主机 protoc: ${_hp2p_host_protoc}")
   endif()
@@ -210,94 +271,3 @@ hybrid_set_target_output(server-core server-core)
 hybrid_set_target_output(client-core client-core)
 hybrid_set_target_output(client-app-chat-core client-app-chat-core)
 hybrid_set_target_output(client-app-chat client-app-chat)
-
-# Windows 主机上如果装了 Android Studio，就额外生成安卓工程。
-# 安卓必须单独用 NDK 配置，不能和当前的 Windows 编译共用一个构建目录。
-if(CMAKE_HOST_WIN32 AND NOT ANDROID)
-  set(_hp2p_android_studio "")
-  foreach(_hp2p_studio_dir
-      "D:/Program Files/Android/Android Studio"
-      "C:/Program Files/Android/Android Studio"
-      "$ENV{ProgramFiles}/Android/Android Studio"
-      "$ENV{LOCALAPPDATA}/Programs/Android Studio")
-    if(EXISTS "${_hp2p_studio_dir}/bin/studio64.exe")
-      set(_hp2p_android_studio "${_hp2p_studio_dir}")
-      break()
-    endif()
-  endforeach()
-
-  if(_hp2p_android_studio STREQUAL "")
-    message(STATUS "未检测到 Android Studio，跳过安卓生成")
-  else()
-    set(_hp2p_android_sdk "")
-    foreach(_hp2p_sdk_dir
-        "$ENV{ANDROID_SDK_ROOT}"
-        "$ENV{ANDROID_HOME}"
-        "$ENV{LOCALAPPDATA}/Android/Sdk"
-        "C:/Users/Administrator/AppData/Local/Android/Sdk")
-      if(NOT _hp2p_sdk_dir STREQUAL "" AND EXISTS "${_hp2p_sdk_dir}/platform-tools")
-        set(_hp2p_android_sdk "${_hp2p_sdk_dir}")
-        break()
-      endif()
-    endforeach()
-
-    set(_hp2p_android_ndk "")
-    if(NOT _hp2p_android_sdk STREQUAL "" AND EXISTS "${_hp2p_android_sdk}/ndk/30.0.16248370")
-      set(_hp2p_android_ndk "${_hp2p_android_sdk}/ndk/30.0.16248370")
-    elseif(NOT _hp2p_android_sdk STREQUAL "" AND EXISTS "${_hp2p_android_sdk}/ndk")
-      file(GLOB _hp2p_ndk_dirs LIST_DIRECTORIES true "${_hp2p_android_sdk}/ndk/*")
-      list(SORT _hp2p_ndk_dirs)
-      list(REVERSE _hp2p_ndk_dirs)
-      foreach(_hp2p_ndk_dir ${_hp2p_ndk_dirs})
-        if(EXISTS "${_hp2p_ndk_dir}/build/cmake/android.toolchain.cmake")
-          set(_hp2p_android_ndk "${_hp2p_ndk_dir}")
-          break()
-        endif()
-      endforeach()
-      unset(_hp2p_ndk_dirs)
-      unset(_hp2p_ndk_dir)
-    endif()
-
-    set(_hp2p_android_qt "D:/ProgramData/Qt/6.12.1/android_arm64_v8a")
-    set(_hp2p_android_ready TRUE)
-    if(NOT EXISTS "${_hp2p_android_studio}/jbr/bin/java.exe")
-      message(STATUS "已检测到 Android Studio，但未找到自带 JDK，跳过安卓生成")
-      set(_hp2p_android_ready FALSE)
-    endif()
-    if(_hp2p_android_sdk STREQUAL "" OR _hp2p_android_ndk STREQUAL "" OR NOT EXISTS "${_hp2p_android_ndk}")
-      message(STATUS "已检测到 Android Studio，但未找到 Android SDK/NDK，跳过安卓生成")
-      set(_hp2p_android_ready FALSE)
-    endif()
-    if(NOT EXISTS "${_hp2p_android_qt}/lib/cmake/Qt6/qt.toolchain.cmake")
-      message(STATUS "已检测到 Android Studio，但未找到 Qt 安卓套件，跳过安卓生成")
-      set(_hp2p_android_ready FALSE)
-    endif()
-    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/boost/prefix-android-arm64"
-       OR NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/protobuf/prefix-android-arm64"
-       OR NOT EXISTS "${CMAKE_SOURCE_DIR}/thirdparty/openssl/prefix-android-arm64")
-      message(STATUS "已检测到 Android Studio，但未找到安卓第三方库，跳过安卓生成")
-      set(_hp2p_android_ready FALSE)
-    endif()
-
-    if(_hp2p_android_ready)
-      message(STATUS "已检测到 Android Studio: ${_hp2p_android_studio}")
-      message(STATUS "  安卓编译目录: ${CMAKE_SOURCE_DIR}/build-android")
-      message(STATUS "  安卓安装目录: ${CMAKE_SOURCE_DIR}/install-android")
-      add_custom_target(android-arm64 ALL
-        COMMAND "${CMAKE_COMMAND}" --preset android-arm64
-        COMMAND "${CMAKE_COMMAND}" --build --preset android-arm64 --parallel 16
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        COMMENT "Generate Android in build-android and install-android"
-        VERBATIM
-        USES_TERMINAL)
-    endif()
-  endif()
-
-  unset(_hp2p_android_studio)
-  unset(_hp2p_studio_dir)
-  unset(_hp2p_android_sdk)
-  unset(_hp2p_sdk_dir)
-  unset(_hp2p_android_ndk)
-  unset(_hp2p_android_qt)
-  unset(_hp2p_android_ready)
-endif()
