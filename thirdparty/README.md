@@ -106,6 +106,17 @@ mingw32-make -j16
 mingw32-make install_sw
 ```
 
+## Linux 编译
+
+在 `thirdparty/openssl` 目录执行：
+
+```
+perl ./Configure --prefix="$(pwd)/prefix" --openssldir="$(pwd)/prefix/ssl"
+
+make -j$(nproc)
+make install_sw
+```
+
 ## Android arm64 编译
 
 主机上需要已经装好 MinGW 版 `protoc`，路径是 `thirdparty/protobuf/prefix-mingw/bin/protoc.exe`。

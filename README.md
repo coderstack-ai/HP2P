@@ -1,4 +1,6 @@
-# Hbrid p2p
+# windows编译
+
+# Linux编译
 
 ## windows安装QT6
 
@@ -23,11 +25,9 @@ aqt install-qt linux desktop 6.8.0 linux_gcc_64 --outputdir "$HOME/Qt"
 
 ## Linux 编译
 
+先按 `thirdparty/README.md` 把 Boost、Protobuf 和 OpenSSL 4.1.1 安装到各自的 `prefix`。
+
 ```
-sudo apt install -y libssl-dev
-
-
-
 cmake -S . -B build
 cmake --build build --parallel $(nproc)
 ```
