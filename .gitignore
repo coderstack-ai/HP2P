@@ -1,6 +1,9 @@
 .cache
 .vscode
-build-android
-build-win64
+build
+build-x86-linux64
+build-arm64-android
+build-x86-win64
+install
 install-android
 install-win64

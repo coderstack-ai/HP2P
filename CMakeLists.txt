@@ -76,33 +76,21 @@ message(STATUS "  系统: ${HYBRID_OS}")
 message(STATUS "  架构: ${HYBRID_ARCH}")
 message(STATUS "  位数: ${HYBRID_BITS}")
 
-# 可执行文件、动态库和静态库按平台放到各自的安装目录。
-# Windows 64 位放到 install-win64，安卓放到 install-android。
-# 每个目标再进自己的子目录，例如 install-win64/client-app-chat。
-# 多配置生成器默认会再套一层 Release/Debug，这里按配置写死，避免多出这一层。
-if(ANDROID)
-  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install-android")
-elseif(WIN32)
-  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install-win64")
-else()
-  set(HYBRID_INSTALL_DIR "${CMAKE_SOURCE_DIR}/install")
+# 编译产物留在 build 目录。执行 cmake --install 时再安装到前缀目录。
+# 每个目标进自己的子目录，例如 install/client-app-chat。
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install" CACHE PATH "Install prefix" FORCE)
 endif()
 
-function(hybrid_set_target_output target folder)
+function(hybrid_install_target target folder)
   if(NOT TARGET "${target}")
     return()
   endif()
-  set(_hybrid_out "${HYBRID_INSTALL_DIR}/${folder}")
-  set_target_properties("${target}" PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${_hybrid_out}"
-    LIBRARY_OUTPUT_DIRECTORY "${_hybrid_out}"
-    ARCHIVE_OUTPUT_DIRECTORY "${_hybrid_out}")
-  foreach(_hybrid_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-    set_target_properties("${target}" PROPERTIES
-      "RUNTIME_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}"
-      "LIBRARY_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}"
-      "ARCHIVE_OUTPUT_DIRECTORY_${_hybrid_cfg}" "${_hybrid_out}")
-  endforeach()
+  install(TARGETS "${target}"
+    RUNTIME DESTINATION "${folder}"
+    LIBRARY DESTINATION "${folder}"
+    ARCHIVE DESTINATION "${folder}"
+    BUNDLE DESTINATION "${folder}")
 endfunction()
 
 if(MSVC)
@@ -203,6 +191,14 @@ list(PREPEND CMAKE_PREFIX_PATH "${HYBRID_BOOST_PREFIX}" "${HYBRID_PROTOBUF_PREFI
 if(OPENSSL_ROOT_DIR)
   list(PREPEND CMAKE_PREFIX_PATH "${OPENSSL_ROOT_DIR}")
 endif()
+if(NOT Qt6_DIR)
+  if(ANDROID AND EXISTS "$ENV{HOME}/Qt/6.12.1/android_arm64_v8a/lib/cmake/Qt6/Qt6Config.cmake")
+    list(PREPEND CMAKE_PREFIX_PATH "$ENV{HOME}/Qt/6.12.1/android_arm64_v8a")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+         EXISTS "$ENV{HOME}/Qt/6.12.1/gcc_64/lib/cmake/Qt6/Qt6Config.cmake")
+    list(PREPEND CMAKE_PREFIX_PATH "$ENV{HOME}/Qt/6.12.1/gcc_64")
+  endif()
+endif()
 if(Boost_DIR)
   file(TO_CMAKE_PATH "${Boost_DIR}" _hp2p_boost_dir)
   file(TO_CMAKE_PATH "${HYBRID_BOOST_PREFIX}" _hp2p_boost_root)
@@ -265,9 +261,24 @@ add_subdirectory(client-core)
 add_subdirectory(client-app-chat-core)
 add_subdirectory(client-app-chat)
 
-hybrid_set_target_output(hybrid_common common)
-hybrid_set_target_output(hybrid_proto common)
-hybrid_set_target_output(server-core server-core)
-hybrid_set_target_output(client-core client-core)
-hybrid_set_target_output(client-app-chat-core client-app-chat-core)
-hybrid_set_target_output(client-app-chat client-app-chat)
+hybrid_install_target(hybrid_common common)
+hybrid_install_target(hybrid_proto common)
+hybrid_install_target(server-core server-core)
+hybrid_install_target(client-core client-core)
+hybrid_install_target(client-app-chat-core client-app-chat-core)
+hybrid_install_target(client-app-chat client-app-chat)
+
+if(WIN32)
+  if(HP2P_LIBSSL_DLL AND HP2P_LIBCRYPTO_DLL)
+    install(FILES "${HP2P_LIBSSL_DLL}" "${HP2P_LIBCRYPTO_DLL}"
+      DESTINATION client-app-chat)
+    install(FILES "${HP2P_LIBSSL_DLL}" "${HP2P_LIBCRYPTO_DLL}"
+      DESTINATION client-app-chat-core)
+  endif()
+  if(TARGET client-app-chat-core)
+    install(TARGETS client-app-chat-core
+      RUNTIME DESTINATION client-app-chat
+      LIBRARY DESTINATION client-app-chat
+      ARCHIVE DESTINATION client-app-chat)
+  endif()
+endif()

@@ -1,6 +1,13 @@
 if(NOT Qt6_DIR AND WIN32 AND EXISTS "D:/ProgramData/Qt/6.12.1/mingw_64")
   list(PREPEND CMAKE_PREFIX_PATH "D:/ProgramData/Qt/6.12.1/mingw_64")
 endif()
+if(NOT Qt6_DIR AND ANDROID AND EXISTS "$ENV{HOME}/Qt/6.12.1/android_arm64_v8a")
+  list(PREPEND CMAKE_PREFIX_PATH "$ENV{HOME}/Qt/6.12.1/android_arm64_v8a")
+endif()
+if(NOT Qt6_DIR AND UNIX AND NOT ANDROID AND NOT APPLE AND
+   EXISTS "$ENV{HOME}/Qt/6.12.1/gcc_64")
+  list(PREPEND CMAKE_PREFIX_PATH "$ENV{HOME}/Qt/6.12.1/gcc_64")
+endif()
 
 find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QuickDialogs2 Multimedia)
 if(NOT Qt6_FOUND)
@@ -92,16 +99,13 @@ if(ANDROID)
     QT_ANDROID_EXTRA_LIBS
       "$<TARGET_FILE:client-app-chat-core>")
   # Qt 要到目录配置结束才创建 client-app-chat_make_apk。
-  # 这里直接依赖 androiddeployqt 生成的 APK 文件，打包完成后复制到安装目录。
+  # 这里直接依赖 androiddeployqt 生成的 APK 文件，安装阶段再复制到前缀目录。
   set(_hp2p_built_apk "${CMAKE_CURRENT_BINARY_DIR}/android-build/client-app-chat.apk")
-  add_custom_target(hp2p_copy_apk ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${HYBRID_INSTALL_DIR}/client-app-chat"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${_hp2p_built_apk}"
-            "${HYBRID_INSTALL_DIR}/client-app-chat/HP2PChat.apk"
-    DEPENDS "${_hp2p_built_apk}"
-    COMMENT "Copy HP2PChat.apk to install-android/client-app-chat"
-    VERBATIM)
+  add_custom_target(hp2p_apk ALL
+    DEPENDS "${_hp2p_built_apk}")
+  install(FILES "${_hp2p_built_apk}"
+    DESTINATION client-app-chat
+    RENAME HP2PChat.apk)
   unset(_hp2p_built_apk)
 endif()
 

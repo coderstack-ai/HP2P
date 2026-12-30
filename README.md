@@ -1,39 +1,75 @@
-# windows编译
+# HP2P 编译
 
-# Linux编译
+先按 `thirdparty/README.md` 编译对应平台的 Boost、Protobuf 和 OpenSSL。
 
-## windows安装QT6
+## Linux 编译(Ubuntu 24.04)
 
-```
-py -m pip install -U aqtinstall
-
-py -m aqt install-qt -O "D:/Qt" windows desktop 6.8.0 win64_msvc2022_64
-
-py -m aqt install-qt -O "D:/Qt" --base https://mirrors.tuna.tsinghua.edu.cn/qt windows desktop 6.8.0 win64_msvc2022_64
-```
-
-## Ubuntu 安装Qt6
+Qt 默认安装在 `$HOME/Qt/6.12.1/gcc_64`。
 
 ```
-sudo apt install -y pipx
-pipx install aqtinstall
-pipx ensurepath
+mkdir build-x86-linux64
+cd build-x86-linux64
 
+cmake .. \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/gcc_64" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install"
 
-aqt install-qt linux desktop 6.8.0 linux_gcc_64 --outputdir "$HOME/Qt"
+cmake --build . --parallel $(nproc)
+cmake --install .
 ```
 
-## Linux 编译
+产物在 `build-x86-linux64/install/`。
 
-先按 `thirdparty/README.md` 把 Boost、Protobuf 和 OpenSSL 4.1.1 安装到各自的 `prefix`。
+## Android 编译(Ubuntu 24.04)
 
-```
-cmake -S . -B build
-cmake --build build --parallel $(nproc)
-```
-
-## 安卓签名生成
+需要先完成 Linux 编译第三方库，交叉编译要用主机上的 `protoc`。Qt、Android SDK 和 NDK 使用 Qt 安装的默认路径。
 
 ```
- & "D:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -v -keystore D:\Projects\HP2P\client-app-chat\android\hp2pchat.keystore -alias hp2pchat -keyalg RSA -keysize 2048 -validity 10000
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+export ANDROID_SDK_ROOT=$HOME/Android/Sdk
+export ANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/30.0.16248370
+
+mkdir build-arm64-android
+cd build-arm64-android
+
+# 设置java代理
+export JAVA_OPTS="-DsocksProxyHost=127.0.0.1 -DsocksProxyPort=10808"
+
+cmake .. \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/6.12.1/android_arm64_v8a/lib/cmake/Qt6/qt.toolchain.cmake" \
+  -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/android_arm64_v8a" \
+  -DQT_HOST_PATH="$HOME/Qt/6.12.1/gcc_64" \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-28 \
+  -DANDROID_STL=c++_shared \
+  -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+  -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install"
+
+cmake --build . --parallel $(nproc)
+cmake --install .
 ```
+
+产物在 `build-arm64-android/install/`。
+
+## Windows 编译(Windows 64)
+
+```
+mkdir build-x86-win64
+cd build-x86-win64
+
+cmake .. -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_MAKE_PROGRAM="D:/ProgramData/Qt/Tools/Ninja/ninja.exe" `
+  -DCMAKE_PREFIX_PATH="D:/ProgramData/Qt/6.12.1/mingw_64" `
+  -DCMAKE_C_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/gcc.exe" `
+  -DCMAKE_CXX_COMPILER="D:/ProgramData/Qt/Tools/mingw1510_64/bin/g++.exe" `
+  -DCMAKE_INSTALL_PREFIX="./install"
+
+cmake --build . --parallel 16
+cmake --install .
+```
+
+产物在 `build-x86-win64/install/`。
