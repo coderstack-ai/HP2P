@@ -26,20 +26,18 @@ mingw32-make install
 
 ## android编译(Ubuntu 24.04)
 
-要安装 MSYS2 和 perl。在 MSYS2 里执行。OpenSSL 需要用 `/c/...` 这种路径识别 NDK 里的 clang。
+需要已安装 perl。NDK 使用 Qt 安装的 Android SDK，默认在 `$HOME/Android/Sdk`。OpenSSL 需要把 NDK 里的 clang 加进 PATH。
 
 ```
-C:\ProgramData\msys64\msys2_shell.cmd -msys -here -no-start
-
-export ANDROID_NDK_ROOT=/c/Users/Administrator/AppData/Local/Android/Sdk/ndk/30.0.16248370
-export PATH=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/windows-x86_64/bin:$PATH
+export ANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/30.0.16248370
+export PATH=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
 
 mkdir build-arm64-android
 cd build-arm64-android
 
-perl ../Configure android-arm64 -D__ANDROID_API__=28 no-shared no-tests --prefix="$(pwd -W)/install" --openssldir="$(pwd -W)/install/ssl"
+perl ../Configure android-arm64 -D__ANDROID_API__=28 no-shared no-tests --prefix="$(pwd)/install" --openssldir="$(pwd)/install/ssl"
 
-make -j16 build_libs
+make -j$(nproc) build_libs
 make install_sw
 ```
 
@@ -112,25 +110,28 @@ cmake --install .
 
 ## android编译(Ubuntu 24.04)
 
+NDK 使用 Qt 安装的 Android SDK，默认在 `$HOME/Android/Sdk`。
+
 ```
+export ANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/30.0.16248370
+
 mkdir build-arm64-android
 cd build-arm64-android
 
-cmake .. -G Ninja `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_MAKE_PROGRAM="D:/ProgramData/Qt/Tools/Ninja/ninja.exe" `
-  -DCMAKE_TOOLCHAIN_FILE="C:/Users/Administrator/AppData/Local/Android/Sdk/ndk/30.0.16248370/build/cmake/android.toolchain.cmake" `
-  -DANDROID_ABI=arm64-v8a `
-  -DANDROID_PLATFORM=android-28 `
-  -DANDROID_STL=c++_shared `
-  -DCMAKE_INSTALL_PREFIX="./install" `
-  -DBUILD_SHARED_LIBS=OFF `
-  -DBUILD_TESTING=OFF `
-  -DCMAKE_CXX_STANDARD=17 `
-  -DCMAKE_POSITION_INDEPENDENT_CODE=ON `
+cmake .. \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-28 \
+  -DANDROID_STL=c++_shared \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_TESTING=OFF \
+  -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DBOOST_INCLUDE_LIBRARIES=beast
 
-cmake --build . --parallel 16
+cmake --build . --parallel $(nproc)
 cmake --install .
 ```
 
@@ -142,7 +143,7 @@ cd build-x86-linux64
 
 cmake .. \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
@@ -162,7 +163,7 @@ cd build-arm64-mac
 cmake .. \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
@@ -188,7 +189,7 @@ cmake .. \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
   -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
@@ -234,33 +235,34 @@ cmake --install .
 
 ## android编译(Ubuntu 24.04)
 
-先完成 Windows 编译，交叉编译需要主机上的 `protoc`。
+先完成 Linux 编译，交叉编译需要主机上的 `protoc`。NDK 使用 Qt 安装的 Android SDK，默认在 `$HOME/Android/Sdk`。
 
 ```
+export ANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/30.0.16248370
+
 mkdir build-arm64-android
 cd build-arm64-android
 
-cmake .. -G Ninja `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_MAKE_PROGRAM="D:/ProgramData/Qt/Tools/Ninja/ninja.exe" `
-  -DCMAKE_TOOLCHAIN_FILE="C:/Users/Administrator/AppData/Local/Android/Sdk/ndk/30.0.16248370/build/cmake/android.toolchain.cmake" `
-  -DANDROID_ABI=arm64-v8a `
-  -DANDROID_PLATFORM=android-28 `
-  -DANDROID_STL=c++_shared `
-  -DCMAKE_INSTALL_PREFIX="./install" `
-  -DBUILD_SHARED_LIBS=OFF `
-  -DBUILD_TESTING=OFF `
-  -DCMAKE_CXX_STANDARD=17 `
-  -DCMAKE_POSITION_INDEPENDENT_CODE=ON `
-  -Dprotobuf_BUILD_SHARED_LIBS=OFF `
-  -Dprotobuf_BUILD_TESTS=OFF `
-  -Dprotobuf_BUILD_EXAMPLES=OFF `
-  -Dprotobuf_BUILD_PROTOC_BINARIES=OFF `
-  -Dprotobuf_WITH_ZLIB=OFF `
-  -DWITH_PROTOC="../build-x86-win64/install/bin/protoc.exe" `
-  -DFETCHCONTENT_SOURCE_DIR_ABSL="../build-x86-win64/_deps/absl-src"
+cmake .. \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-28 \
+  -DANDROID_STL=c++_shared \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_TESTING=OFF \
+  -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -Dprotobuf_BUILD_SHARED_LIBS=OFF \
+  -Dprotobuf_BUILD_TESTS=OFF \
+  -Dprotobuf_BUILD_EXAMPLES=OFF \
+  -Dprotobuf_BUILD_PROTOC_BINARIES=OFF \
+  -Dprotobuf_WITH_ZLIB=OFF \
+  -DWITH_PROTOC="../build-x86-linux64/install/bin/protoc" \
+  -DFETCHCONTENT_SOURCE_DIR_ABSL="../build-x86-linux64/_deps/absl-src"
 
-cmake --build . --parallel 16
+cmake --build . --parallel $(nproc)
 cmake --install .
 ```
 
@@ -272,7 +274,7 @@ cd build-x86-linux64
 
 cmake .. \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
@@ -296,7 +298,7 @@ cd build-arm64-mac
 cmake .. \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
@@ -326,7 +328,7 @@ cmake .. \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
   -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-  -DCMAKE_INSTALL_PREFIX="./install" \
+  -DCMAKE_INSTALL_PREFIX="$(pwd)/install" \
   -DBUILD_SHARED_LIBS=OFF \
   -DBUILD_TESTING=OFF \
   -DCMAKE_CXX_STANDARD=17 \
