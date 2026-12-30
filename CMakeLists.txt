@@ -281,4 +281,60 @@ if(WIN32)
       LIBRARY DESTINATION client-app-chat
       ARCHIVE DESTINATION client-app-chat)
   endif()
+  if(TARGET client-app-chat)
+    if(NOT HP2P_WINDEPLOYQT)
+      message(FATAL_ERROR "未找到 windeployqt")
+    endif()
+    if(NOT HP2P_ISCC)
+      find_program(HP2P_ISCC ISCC
+        HINTS "D:/Program Files/Inno Setup 7"
+        NO_DEFAULT_PATH)
+    endif()
+    if(NOT HP2P_ISCC)
+      message(FATAL_ERROR "未找到 Inno Setup 7: D:/Program Files/Inno Setup 7/ISCC.exe")
+    endif()
+    get_filename_component(_hp2p_qt_bin "${HP2P_WINDEPLOYQT}" DIRECTORY)
+    find_program(HP2P_QTPATHS qtpaths HINTS "${_hp2p_qt_bin}" NO_DEFAULT_PATH)
+    if(NOT HP2P_QTPATHS)
+      message(FATAL_ERROR "未找到 qtpaths: ${_hp2p_qt_bin}")
+    endif()
+    # 子目录的 install 脚本先执行，HP2PChat.exe 由本文件稍后装入。
+    # 因此在全部目标装完后，再部署 Qt 动态库，并用该目录生成 win64 安装包。
+    install(CODE "
+      set(_hp2p_deploy_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/client-app-chat\")
+      set(_hp2p_deploy_exe \"\${_hp2p_deploy_dir}/HP2PChat.exe\")
+      set(_hp2p_setup_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
+      if(NOT EXISTS \"\${_hp2p_deploy_exe}\")
+        message(FATAL_ERROR \"未找到已安装的 HP2PChat.exe: \${_hp2p_deploy_exe}\")
+      endif()
+      message(STATUS \"Deploying Qt runtime to \${_hp2p_deploy_dir}\")
+      execute_process(
+        COMMAND \"${HP2P_WINDEPLOYQT}\"
+                --qtpaths \"${HP2P_QTPATHS}\"
+                --qmldir \"${CMAKE_SOURCE_DIR}/client-app-chat/qml\"
+                --no-translations
+                --dir \"\${_hp2p_deploy_dir}\"
+                \"\${_hp2p_deploy_exe}\"
+        RESULT_VARIABLE _hp2p_windeployqt_rc
+      )
+      if(NOT _hp2p_windeployqt_rc EQUAL 0)
+        message(FATAL_ERROR \"windeployqt 安装部署失败: \${_hp2p_windeployqt_rc}\")
+      endif()
+      message(STATUS \"Packaging HP2PChat-Setup.exe from \${_hp2p_deploy_dir}\")
+      execute_process(
+        COMMAND \"${CMAKE_COMMAND}\"
+                \"-DHP2P_ISCC=${HP2P_ISCC}\"
+                \"-DHP2P_ISS=${CMAKE_SOURCE_DIR}/client-app-chat/windows/HP2PChat.iss\"
+                \"-DHP2P_ICON=${CMAKE_SOURCE_DIR}/client-app-chat/ico/HP2PChat.ico\"
+                \"-DHP2P_SOURCE_DIR=\${_hp2p_deploy_dir}\"
+                \"-DHP2P_OUTPUT_DIR=\${_hp2p_setup_dir}\"
+                -P \"${CMAKE_SOURCE_DIR}/client-app-chat/cmake/package_win.cmake\"
+        RESULT_VARIABLE _hp2p_iscc_rc
+      )
+      if(NOT _hp2p_iscc_rc EQUAL 0)
+        message(FATAL_ERROR \"生成 win64 安装包失败: \${_hp2p_iscc_rc}\")
+      endif()
+    ")
+    unset(_hp2p_qt_bin)
+  endif()
 endif()

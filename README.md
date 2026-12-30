@@ -71,5 +71,3 @@ cmake .. -G Ninja `
 cmake --build . --parallel 16
 cmake --install .
 ```
-
-产物在 `build-x86-win64/install/`。
