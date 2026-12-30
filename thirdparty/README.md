@@ -258,9 +258,7 @@ cmake .. \
   -Dprotobuf_BUILD_TESTS=OFF \
   -Dprotobuf_BUILD_EXAMPLES=OFF \
   -Dprotobuf_BUILD_PROTOC_BINARIES=OFF \
-  -Dprotobuf_WITH_ZLIB=OFF \
-  -DWITH_PROTOC="../build-x86-linux64/install/bin/protoc" \
-  -DFETCHCONTENT_SOURCE_DIR_ABSL="../build-x86-linux64/_deps/absl-src"
+  -Dprotobuf_WITH_ZLIB=OFF 
 
 cmake --build . --parallel $(nproc)
 cmake --install .
