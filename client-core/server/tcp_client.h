@@ -37,10 +37,8 @@ public:
   void Start();
   // 停止工作线程并关闭套接字。
   void Shutdown();
-  // 保存服务器主机名或地址。每次设置都会断开并用当前地址重连。
-  void SetServerHost(const std::string &host);
-  // 保存服务器 TCP 端口。每次设置都会断开并用当前地址重连。
-  void SetServerPort(unsigned short port);
+  // 保存服务器主机和端口。每次设置都会断开并用当前地址重连。
+  void SetServerHostPort(const std::string &host, unsigned short port);
   // 本机 TCP 套接字绑定端口。尚未打开时返回 0。
   unsigned short LocalPort() const;
   // 向对端 TCP 公网地址打洞并发送报文。尚未连通时先发起连接。
@@ -59,6 +57,8 @@ private:
 
   // 工作线程入口。先等待 host 和 port，再进入 IO 循环。
   void Run();
+  // 心跳线程入口。连接建立后固定每 10 秒发送一条心跳。
+  void RunHeartbeat();
   void StopWorker();
   void Fail(const std::string &reason);
   void ArmReconnect();
@@ -82,8 +82,7 @@ private:
   void DoReadPayload();
   void OnReadPayload(std::uint64_t id, const boost::system::error_code &ec);
   void SendHeartbeat();
-  void ArmTimer();
-  void OnTimer(const boost::system::error_code &ec);
+  void SetConnected(bool connected);
   void OnServerPacket(const std::string &bytes);
   std::int64_t NowMs() const;
   template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) const;
@@ -103,7 +102,11 @@ private:
   std::vector<char> recv_buffer_;
   std::vector<unsigned char> write_buffer_;
   std::thread worker_;
+  std::thread heartbeat_worker_;
   std::condition_variable ready_cv_;
+  std::mutex heartbeat_mu_;
+  std::condition_variable heartbeat_cv_;
+  std::mutex socket_mu_;
 
   std::string server_host_;
   std::string remote_;
@@ -123,6 +126,7 @@ private:
   std::atomic<bool> closing_{false};
   std::atomic<bool> stopping_{false};
   std::atomic<bool> loop_started_{false};
+  std::atomic<bool> connected_{false};
   std::uint64_t resolve_id_ = 0;
   std::chrono::seconds heartbeat_interval_{10};
   std::chrono::seconds reconnect_interval_{5};

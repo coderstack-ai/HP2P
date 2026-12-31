@@ -160,26 +160,16 @@ void UdpClient::Restart() {
   BeginConnect();
 }
 
-void UdpClient::SetServerHost(const std::string &host) {
+void UdpClient::SetServerHostPort(const std::string &host, unsigned short port) {
   if (host.empty()) {
     throw std::runtime_error("invalid udp host");
   }
-  {
-    std::lock_guard<std::mutex> lock(server_mu_);
-    server_host_ = host;
-  }
-  ready_cv_.notify_all();
-  if (loop_started_.load() && !stopping_.load()) {
-    boost::asio::post(ioc_, [this] { Restart(); });
-  }
-}
-
-void UdpClient::SetServerPort(unsigned short port) {
   if (port == 0) {
     throw std::runtime_error("invalid udp port");
   }
   {
     std::lock_guard<std::mutex> lock(server_mu_);
+    server_host_ = host;
     server_port_ = port;
   }
   ready_cv_.notify_all();

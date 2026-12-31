@@ -11,7 +11,8 @@ class WsListener : public std::enable_shared_from_this<WsListener> {
            tcp::endpoint endpoint,
            std::shared_ptr<ClientRegistry> registry,
            int heartbeat_timeout_ms,
-           unsigned short udp_port);
+           unsigned short udp_port,
+           std::string host);
 
   void Run();
   void Close();
@@ -25,6 +26,7 @@ class WsListener : public std::enable_shared_from_this<WsListener> {
   std::shared_ptr<ClientRegistry> registry_;
   int heartbeat_timeout_ms_ = 0;
   unsigned short udp_port_ = 0;
+  std::string host_;
 };
 
 #endif

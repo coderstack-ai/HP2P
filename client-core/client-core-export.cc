@@ -75,8 +75,6 @@ extern "C" int ClientCoreCreate(const char *connect_host, const char *server_nam
         fn(reinterpret_cast<const std::uint8_t *>(payload.data()), static_cast<std::uint32_t>(payload.size()), nullptr);
       });
     }
-    UdpClient::GetInstance().SetServerHost(connect_host);
-    TcpClient::GetInstance().SetServerHost(connect_host);
     WssClient::GetInstance().SetClient(client_id, client_name);
     WssClient::GetInstance().SetHost(connect_host, server_name);
 

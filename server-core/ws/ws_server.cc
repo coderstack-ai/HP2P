@@ -20,19 +20,20 @@ WsServer::~WsServer() {
   }
 }
 
-void WsServer::Start(std::uint16_t port, std::uint16_t udp_port) { Listen(port, udp_port); }
+void WsServer::Start(std::uint16_t port, std::uint16_t udp_port, std::string host) { Listen(port, udp_port, std::move(host)); }
 
-void WsServer::Listen(std::uint16_t port, std::uint16_t udp_port) {
+void WsServer::Listen(std::uint16_t port, std::uint16_t udp_port, std::string host) {
   if (running_) {
     return;
   }
   port_ = port;
   udp_port_ = udp_port;
+  host_ = std::move(host);
 
   const auto address = boost::asio::ip::make_address(address_);
   ioc_.restart();
   listener_ = std::make_shared<WsListener>(
-      ioc_, boost::asio::ip::tcp::endpoint(address, port_), registry_, heartbeat_timeout_ms_, udp_port_);
+      ioc_, boost::asio::ip::tcp::endpoint(address, port_), registry_, heartbeat_timeout_ms_, udp_port_, host_);
   listener_->Run();
 
   int thread_count = threads_;

@@ -214,10 +214,12 @@ void TcpClient::Start() {
   stopping_.store(false);
   closing_.store(false);
   loop_started_.store(false);
+  connected_.store(false);
   running_.store(true);
   ioc_.restart();
   work_ = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(ioc_.get_executor());
   worker_ = std::thread([this] { Run(); });
+  heartbeat_worker_ = std::thread([this] { RunHeartbeat(); });
 }
 
 void TcpClient::Shutdown() { StopWorker(); }
@@ -238,13 +240,17 @@ void TcpClient::Run() {
 void TcpClient::StopWorker() {
   stopping_.store(true);
   closing_.store(true);
+  SetConnected(false);
   ready_cv_.notify_all();
   work_.reset();
   ioc_.stop();
   boost::system::error_code ec;
   timer_.cancel();
-  if (socket_.is_open()) {
-    socket_.close(ec);
+  {
+    std::lock_guard<std::mutex> lock(socket_mu_);
+    if (socket_.is_open()) {
+      socket_.close(ec);
+    }
   }
   if (punch_acceptor_.is_open()) {
     punch_acceptor_.close(ec);
@@ -265,6 +271,9 @@ void TcpClient::StopWorker() {
     local_port_ = 0;
     punch_port_ = 0;
   }
+  if (heartbeat_worker_.joinable()) {
+    heartbeat_worker_.join();
+  }
   if (worker_.joinable()) {
     worker_.join();
   }
@@ -278,11 +287,15 @@ void TcpClient::Fail(const std::string &reason) {
   if (closing_.exchange(true)) {
     return;
   }
+  SetConnected(false);
   timer_.cancel();
   ++resolve_id_;
   boost::system::error_code ec;
-  if (socket_.is_open()) {
-    socket_.close(ec);
+  {
+    std::lock_guard<std::mutex> lock(socket_mu_);
+    if (socket_.is_open()) {
+      socket_.close(ec);
+    }
   }
   {
     std::lock_guard<std::mutex> lock(server_mu_);
@@ -317,6 +330,7 @@ void TcpClient::OnReconnect(const boost::system::error_code &ec) {
 
 void TcpClient::BeginConnect() {
   closing_.store(false);
+  SetConnected(false);
   std::string host;
   unsigned short port = 0;
   {
@@ -335,11 +349,15 @@ void TcpClient::Restart() {
   if (stopping_.load()) {
     return;
   }
+  SetConnected(false);
   timer_.cancel();
   ++resolve_id_;
   boost::system::error_code ec;
-  if (socket_.is_open()) {
-    socket_.close(ec);
+  {
+    std::lock_guard<std::mutex> lock(socket_mu_);
+    if (socket_.is_open()) {
+      socket_.close(ec);
+    }
   }
   {
     std::lock_guard<std::mutex> lock(server_mu_);
@@ -351,26 +369,16 @@ void TcpClient::Restart() {
   BeginConnect();
 }
 
-void TcpClient::SetServerHost(const std::string &host) {
+void TcpClient::SetServerHostPort(const std::string &host, unsigned short port) {
   if (host.empty()) {
     throw std::runtime_error("invalid tcp host");
   }
-  {
-    std::lock_guard<std::mutex> lock(server_mu_);
-    server_host_ = host;
-  }
-  ready_cv_.notify_all();
-  if (loop_started_.load() && !stopping_.load()) {
-    boost::asio::post(ioc_, [this] { Restart(); });
-  }
-}
-
-void TcpClient::SetServerPort(unsigned short port) {
   if (port == 0) {
     throw std::runtime_error("invalid tcp port");
   }
   {
     std::lock_guard<std::mutex> lock(server_mu_);
+    server_host_ = host;
     server_port_ = port;
   }
   ready_cv_.notify_all();
@@ -692,8 +700,8 @@ void TcpClient::OnConnect(std::uint64_t id, const boost::system::error_code &ec)
     return;
   }
   LOG_INFO("tcp connect {}", remote_);
+  SetConnected(true);
   DoReadLength();
-  SendHeartbeat();
 }
 
 void TcpClient::DoReadLength() {
@@ -768,8 +776,39 @@ void TcpClient::OnServerPacket(const std::string &bytes) {
   WssClient::GetInstance().SetPublicTcpAddress(ack.public_ip(), static_cast<unsigned short>(ack.public_port()));
 }
 
+void TcpClient::SetConnected(bool connected) {
+  {
+    std::lock_guard<std::mutex> lock(heartbeat_mu_);
+    connected_.store(connected);
+  }
+  heartbeat_cv_.notify_all();
+}
+
+void TcpClient::RunHeartbeat() {
+  while (!stopping_.load()) {
+    {
+      std::unique_lock<std::mutex> lock(heartbeat_mu_);
+      heartbeat_cv_.wait(lock, [this] { return stopping_.load() || connected_.load(); });
+    }
+    if (stopping_.load()) {
+      return;
+    }
+    while (!stopping_.load() && connected_.load()) {
+      const auto next = std::chrono::steady_clock::now() + heartbeat_interval_;
+      SendHeartbeat();
+      std::unique_lock<std::mutex> lock(heartbeat_mu_);
+      heartbeat_cv_.wait_until(lock, next, [this] { return stopping_.load() || !connected_.load(); });
+    }
+  }
+}
+
 void TcpClient::SendHeartbeat() {
-  if (closing_.load() || server_port_ == 0 || !socket_.is_open()) {
+  unsigned short server_port = 0;
+  {
+    std::lock_guard<std::mutex> lock(server_mu_);
+    server_port = server_port_;
+  }
+  if (closing_.load() || stopping_.load() || !connected_.load() || server_port == 0) {
     return;
   }
   hybrid::udp::Heartbeat heartbeat;
@@ -777,37 +816,28 @@ void TcpClient::SendHeartbeat() {
   auto outbound = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT, heartbeat);
   if (outbound.empty() || outbound.size() > kMaxFrameBytes) {
     std::string host;
+    std::string remote;
     {
       std::lock_guard<std::mutex> lock(server_mu_);
       host = server_host_;
+      remote = remote_;
     }
-    LOG_INFO("{} tcp: encode heartbeat failed", remote_.empty() ? host : remote_);
-    ArmTimer();
+    LOG_INFO("{} tcp: encode heartbeat failed", remote.empty() ? host : remote);
     return;
   }
   write_buffer_.assign(4 + outbound.size(), 0);
   WriteLength(static_cast<std::uint32_t>(outbound.size()), write_buffer_.data());
   std::copy(outbound.begin(), outbound.end(), write_buffer_.begin() + 4);
   boost::system::error_code send_ec;
-  boost::asio::write(socket_, boost::asio::buffer(write_buffer_), send_ec);
+  {
+    std::lock_guard<std::mutex> lock(socket_mu_);
+    if (!socket_.is_open() || !connected_.load()) {
+      return;
+    }
+    boost::asio::write(socket_, boost::asio::buffer(write_buffer_), send_ec);
+  }
   if (send_ec) {
-    Fail(send_ec.message());
-    return;
+    const auto reason = send_ec.message();
+    boost::asio::post(ioc_, [this, reason] { Fail(reason); });
   }
-  ArmTimer();
-}
-
-void TcpClient::ArmTimer() {
-  if (closing_.load()) {
-    return;
-  }
-  timer_.expires_after(heartbeat_interval_);
-  timer_.async_wait([this](const boost::system::error_code &ec) { OnTimer(ec); });
-}
-
-void TcpClient::OnTimer(const boost::system::error_code &ec) {
-  if (ec || closing_.load()) {
-    return;
-  }
-  SendHeartbeat();
 }

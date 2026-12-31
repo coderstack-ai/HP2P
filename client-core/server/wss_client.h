@@ -89,6 +89,8 @@ private:
 
   // 工作线程入口。先等待 connect_host 和 server_name，再进入 IO 循环。
   void Run();
+  // 心跳线程入口。登陆成功后固定每 10 秒发送一条心跳。
+  void RunHeartbeat();
   void ResetStream();
   void StopWorker();
   void Fail(const std::string &reason);
@@ -98,6 +100,7 @@ private:
   // host 更新后，丢掉当前连接并按新地址重连。
   void Restart();
   void SendHeartbeat();
+  void SetLoggedIn(bool logged_in);
   std::int64_t NowMs() const;
   template <typename Message> std::string EncodeMessage(hybrid::p2p::MessageType type, const Message &message) const;
   bool IsGlobalIpv6(const boost::asio::ip::address_v6 &address) const;
@@ -115,8 +118,6 @@ private:
   void Enqueue(std::string message);
   void StartWrite();
   void OnWrite(beast::error_code ec, std::size_t bytes_transferred);
-  void ArmHeartbeat();
-  void OnHeartbeat(beast::error_code ec);
 
   net::io_context ioc_;
   std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
@@ -127,8 +128,11 @@ private:
   beast::flat_buffer buffer_;
   std::deque<std::string> queue_;
   std::thread worker_;
+  std::thread heartbeat_worker_;
   std::mutex settings_mu_;
   std::condition_variable ready_cv_;
+  std::mutex heartbeat_mu_;
+  std::condition_variable heartbeat_cv_;
 
   std::string connect_host_;
   std::string server_name_;
@@ -164,7 +168,7 @@ private:
 
   std::size_t max_message_bytes_ = 64 * 1024 * 1024;
   std::size_t max_id_bytes_ = 128;
-  std::chrono::seconds heartbeat_interval_{30};
+  std::chrono::seconds heartbeat_interval_{10};
   std::chrono::seconds reconnect_interval_{5};
 };
 

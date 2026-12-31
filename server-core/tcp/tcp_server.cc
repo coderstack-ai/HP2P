@@ -17,45 +17,6 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-constexpr std::int64_t kMaxClockSkewMs = 5000;
-constexpr std::uint32_t kMaxFrameBytes = 2048;
-
-void FailStart(const char *what, unsigned short port, const boost::system::error_code &ec) {
-  throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
-}
-
-std::int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
-
-template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) {
-  hybrid::udp::Datagram datagram;
-  datagram.set_type(type);
-  datagram.set_time_ms(NowMs());
-  if (!message.SerializeToString(datagram.mutable_payload())) {
-    return {};
-  }
-  std::string bytes;
-  if (!datagram.SerializeToString(&bytes)) {
-    return {};
-  }
-  return bytes;
-}
-
-std::uint32_t ReadLength(const unsigned char *data) {
-  return (static_cast<std::uint32_t>(data[0]) << 24) | (static_cast<std::uint32_t>(data[1]) << 16) |
-         (static_cast<std::uint32_t>(data[2]) << 8) | static_cast<std::uint32_t>(data[3]);
-}
-
-void WriteLength(std::uint32_t length, unsigned char *data) {
-  data[0] = static_cast<unsigned char>((length >> 24) & 0xff);
-  data[1] = static_cast<unsigned char>((length >> 16) & 0xff);
-  data[2] = static_cast<unsigned char>((length >> 8) & 0xff);
-  data[3] = static_cast<unsigned char>(length & 0xff);
-}
-
-} // namespace
-
 class TcpSession : public std::enable_shared_from_this<TcpSession> {
 public:
   explicit TcpSession(boost::asio::ip::tcp::socket socket) : socket_(std::move(socket)) {}
@@ -74,6 +35,34 @@ public:
   }
 
 private:
+  std::int64_t NowMs() const { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+  template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) const {
+    hybrid::udp::Datagram datagram;
+    datagram.set_type(type);
+    datagram.set_time_ms(NowMs());
+    if (!message.SerializeToString(datagram.mutable_payload())) {
+      return {};
+    }
+    std::string bytes;
+    if (!datagram.SerializeToString(&bytes)) {
+      return {};
+    }
+    return bytes;
+  }
+
+  std::uint32_t ReadLength(const unsigned char *data) const {
+    return (static_cast<std::uint32_t>(data[0]) << 24) | (static_cast<std::uint32_t>(data[1]) << 16) |
+           (static_cast<std::uint32_t>(data[2]) << 8) | static_cast<std::uint32_t>(data[3]);
+  }
+
+  void WriteLength(std::uint32_t length, unsigned char *data) const {
+    data[0] = static_cast<unsigned char>((length >> 24) & 0xff);
+    data[1] = static_cast<unsigned char>((length >> 16) & 0xff);
+    data[2] = static_cast<unsigned char>((length >> 8) & 0xff);
+    data[3] = static_cast<unsigned char>(length & 0xff);
+  }
+
   void DoReadLength() {
     auto self = shared_from_this();
     boost::asio::async_read(socket_, boost::asio::buffer(length_bytes_), [this, self](const boost::system::error_code &ec, std::size_t) { OnReadLength(ec); });
@@ -87,7 +76,7 @@ private:
       return;
     }
     const auto length = ReadLength(length_bytes_.data());
-    if (length == 0 || length > kMaxFrameBytes) {
+    if (length == 0 || length > max_frame_bytes_) {
       LOG_INFO("{} tcp: invalid frame {}", mapped_ip_, length);
       return;
     }
@@ -127,17 +116,24 @@ private:
     const auto now = NowMs();
     const auto client_ms = datagram.time_ms();
     const auto skew_ms = client_ms > now ? client_ms - now : now - client_ms;
-    if (skew_ms > kMaxClockSkewMs) {
+    if (skew_ms > max_clock_skew_ms_) {
       DoReadLength();
       return;
     }
+    if (last_heartbeat_ms_ != 0 && now - last_heartbeat_ms_ < min_heartbeat_interval_ms_) {
+      LOG_INFO("{} tcp: heartbeat too frequent {}ms", mapped_ip_, now - last_heartbeat_ms_);
+      boost::system::error_code close_ec;
+      socket_.close(close_ec);
+      return;
+    }
+    last_heartbeat_ms_ = now;
 
     hybrid::udp::HeartbeatAck ack;
     ack.set_server_time_ms(now);
     ack.set_public_ip(mapped_ip_);
     ack.set_public_port(mapped_port_);
     const auto reply = EncodeDatagram(hybrid::udp::DATAGRAM_TYPE_HEARTBEAT_ACK, ack);
-    if (reply.empty() || reply.size() > kMaxFrameBytes) {
+    if (reply.empty() || reply.size() > max_frame_bytes_) {
       DoReadLength();
       return;
     }
@@ -161,6 +157,10 @@ private:
   std::vector<unsigned char> write_buffer_;
   std::string mapped_ip_;
   unsigned short mapped_port_ = 0;
+  std::int64_t last_heartbeat_ms_ = 0;
+  std::int64_t max_clock_skew_ms_ = 5000;
+  std::int64_t min_heartbeat_interval_ms_ = 8000;
+  std::uint32_t max_frame_bytes_ = 2048;
 };
 
 TcpServer &TcpServer::GetInstance() {
@@ -179,6 +179,10 @@ TcpServer::~TcpServer() {
   if (worker_.joinable()) {
     worker_.join();
   }
+}
+
+void TcpServer::FailStart(const char *what, unsigned short port, const boost::system::error_code &ec) {
+  throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
 }
 
 void TcpServer::Start(unsigned short port) {

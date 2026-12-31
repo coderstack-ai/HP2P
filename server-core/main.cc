@@ -41,8 +41,8 @@ void OnSignal(int) { g_stop.store(true); }
 #endif
 
 void PrintUsage() {
-  std::cout << "用法: server-core [--ws-port 端口] [--udp-port 端口]\n"
-            << "默认: --ws-port 9110 --udp-port 9111\n";
+  std::cout << "用法: server-core [--ws-port 端口] [--hole-port 端口] [--host 地址]\n"
+            << "默认: --ws-port 9110 --hole-port 9111 --host 203.161.47.57\n";
 }
 
 } // namespace
@@ -56,7 +56,8 @@ int main(int argc, char **argv) {
   LoggerInit("./" + program_name + ".log");
 
   unsigned short ws_port = 9110;
-  unsigned short udp_port = 9111;
+  unsigned short hole_port = 9111;
+  std::string host = "203.161.47.57";
   try {
     const auto ParsePort = [](const char* text) {
       const int value = std::stoi(text);
@@ -71,15 +72,19 @@ int main(int argc, char **argv) {
         PrintUsage();
         return 0;
       }
-      if (arg == "--ws-port" || arg == "--udp-port") {
+      if (arg == "--ws-port" || arg == "--hole-port" || arg == "--host") {
         if (i + 1 >= argc) {
           throw std::runtime_error("缺少参数值: " + arg);
+        }
+        if (arg == "--host") {
+          host = argv[++i];
+          continue;
         }
         const unsigned short value = ParsePort(argv[++i]);
         if (arg == "--ws-port") {
           ws_port = value;
         } else {
-          udp_port = value;
+          hole_port = value;
         }
       } else {
         throw std::runtime_error("未知参数: " + arg);
@@ -91,11 +96,14 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  if (ServerCoreCreate(ws_port, udp_port, nullptr, nullptr) != 0) {
+  if (ServerCoreCreate(ws_port, hole_port, host.c_str(), nullptr, nullptr) != 0) {
     return 1;
   }
-  std::cout << "WebSocket 监听 127.0.0.1:" << ws_port << " ，UDP/TCP 监听 0.0.0.0:" << udp_port
-            << " ，按 Ctrl+C 退出" << std::endl;
+  std::cout << "WebSocket 监听 127.0.0.1:" << ws_port << " ，UDP/TCP 监听 0.0.0.0:" << hole_port;
+  if (!host.empty()) {
+    std::cout << " ，对外地址 " << host << ":" << hole_port;
+  }
+  std::cout << " ，按 Ctrl+C 退出" << std::endl;
 
 #if defined(_WIN32)
   SetConsoleCtrlHandler(OnConsoleCtrl, TRUE);

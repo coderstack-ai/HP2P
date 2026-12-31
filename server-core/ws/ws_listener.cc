@@ -19,9 +19,11 @@ void ThrowOnError(beast::error_code ec, const char *what) {
 
 WsListener::WsListener(net::io_context &ioc, tcp::endpoint endpoint,
                        std::shared_ptr<ClientRegistry> registry,
-                       int heartbeat_timeout_ms, unsigned short udp_port)
+                       int heartbeat_timeout_ms, unsigned short udp_port,
+                       std::string host)
     : ioc_(ioc), acceptor_(ioc), registry_(std::move(registry)),
-      heartbeat_timeout_ms_(heartbeat_timeout_ms), udp_port_(udp_port) {
+      heartbeat_timeout_ms_(heartbeat_timeout_ms), udp_port_(udp_port),
+      host_(std::move(host)) {
   beast::error_code ec;
   acceptor_.open(endpoint.protocol(), ec);
   ThrowOnError(ec, "open");
@@ -64,7 +66,8 @@ void WsListener::OnAccept(beast::error_code ec, tcp::socket socket) {
   }
 
   std::make_shared<WsSession>(std::move(socket), registry_,
-                              heartbeat_timeout_ms_, std::move(remote), udp_port_)
+                              heartbeat_timeout_ms_, std::move(remote), udp_port_,
+                              host_)
       ->Run();
   DoAccept();
 }

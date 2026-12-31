@@ -20,14 +20,14 @@ public:
   WsServer(const WsServer &) = delete;
   WsServer &operator=(const WsServer &) = delete;
 
-  // 已经在监听时直接返回。udp_port 写进登陆应答，供客户端打洞。
-  void Start(std::uint16_t port, std::uint16_t udp_port);
+  // 已经在监听时直接返回。host 和 port 写进登陆应答，供客户端连接 UDP 和 TCP。
+  void Start(std::uint16_t port, std::uint16_t udp_port, std::string host);
 
 private:
   WsServer() = default;
   ~WsServer();
 
-  void Listen(std::uint16_t port, std::uint16_t udp_port);
+  void Listen(std::uint16_t port, std::uint16_t udp_port, std::string host);
 
   boost::asio::io_context ioc_;
   std::shared_ptr<ClientRegistry> registry_ = std::make_shared<ClientRegistry>();
@@ -37,6 +37,7 @@ private:
   std::string address_ = "127.0.0.1";
   unsigned short port_ = 9001;
   unsigned short udp_port_ = 0;
+  std::string host_;
   int threads_ = 0;
   int heartbeat_timeout_ms_ = 60000;
 };

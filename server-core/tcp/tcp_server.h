@@ -28,6 +28,7 @@ private:
 
   void DoAccept();
   void OnAccept(const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket);
+  void FailStart(const char* what, unsigned short port, const boost::system::error_code& ec);
 
   boost::asio::io_context ioc_;
   boost::asio::ip::tcp::acceptor acceptor_;

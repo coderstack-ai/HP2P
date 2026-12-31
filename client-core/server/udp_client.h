@@ -31,10 +31,8 @@ public:
   void Start();
   // 停止工作线程并关闭套接字。
   void Shutdown();
-  // 保存服务器主机名或地址。每次设置都会断开并用当前地址重连。
-  void SetServerHost(const std::string &host);
-  // 保存服务器 UDP 端口。每次设置都会断开并用当前地址重连。
-  void SetServerPort(unsigned short port);
+  // 保存服务器主机和端口。每次设置都会断开并用当前地址重连。
+  void SetServerHostPort(const std::string &host, unsigned short port);
   // 保存本机局域网 UDP 端口。远程报文到达后转发到 127.0.0.1:lan_port。
   void SetLanPort(unsigned short port);
   // 向指定地址发送 UDP 报文。打洞和公网 QUIC 都走这条已映射的套接字。

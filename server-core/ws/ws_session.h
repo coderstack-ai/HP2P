@@ -24,7 +24,8 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
             std::shared_ptr<ClientRegistry> registry,
             int heartbeat_timeout_ms,
             std::string remote_endpoint,
-            unsigned short udp_port);
+            unsigned short udp_port,
+            std::string host);
 
   void Run();
   void RequestClose(std::string reason);
@@ -56,6 +57,7 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
   std::uint64_t token_ = 0;
   int heartbeat_timeout_ms_ = 0;
   unsigned short udp_port_ = 0;
+  std::string host_;
   bool writing_ = false;
   bool closing_ = false;
   bool close_after_drain_ = false;

@@ -220,6 +220,7 @@ void WssClient::Start() {
   work_ = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
       ioc_.get_executor());
   worker_ = std::thread([this] { Run(); });
+  heartbeat_worker_ = std::thread([this] { RunHeartbeat(); });
 }
 
 void WssClient::Shutdown() { StopWorker(); }
@@ -248,7 +249,7 @@ void WssClient::ResetStream() {
 void WssClient::StopWorker() {
   stopping_.store(true);
   closing_.store(true);
-  logged_in_.store(false);
+  SetLoggedIn(false);
   running_.store(false);
   ready_cv_.notify_all();
   peer_cv_.notify_all();
@@ -261,6 +262,9 @@ void WssClient::StopWorker() {
     if (socket.is_open()) {
       socket.close(ec);
     }
+  }
+  if (heartbeat_worker_.joinable()) {
+    heartbeat_worker_.join();
   }
   if (worker_.joinable()) {
     worker_.join();
@@ -426,7 +430,7 @@ void WssClient::Fail(const std::string &reason) {
   if (!closing_.exchange(true)) {
     timer_.cancel();
     running_.store(false);
-    logged_in_.store(false);
+    SetLoggedIn(false);
     writing_ = false;
     queue_.clear();
     peer_cv_.notify_all();
@@ -476,7 +480,7 @@ void WssClient::OnReconnect(beast::error_code ec) {
 
 void WssClient::BeginConnect() {
   closing_.store(false);
-  logged_in_.store(false);
+  SetLoggedIn(false);
   writing_ = false;
   queue_.clear();
   buffer_.consume(buffer_.size());
@@ -500,7 +504,7 @@ void WssClient::Restart() {
   }
   closing_.store(true);
   timer_.cancel();
-  logged_in_.store(false);
+  SetLoggedIn(false);
   running_.store(false);
   writing_ = false;
   queue_.clear();
@@ -698,14 +702,23 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
       Fail(ack.message().empty() ? "login rejected" : ack.message());
       return;
     }
-    const auto udp_port = ack.udp_port();
-    if (udp_port == 0 || udp_port > 65535) {
-      Fail("missing udp port");
+    const auto port = ack.port();
+    if (port == 0 || port > 65535) {
+      Fail("missing port");
       return;
     }
-    UdpClient::GetInstance().SetServerPort(static_cast<unsigned short>(udp_port));
-    TcpClient::GetInstance().SetServerPort(static_cast<unsigned short>(udp_port));
-    logged_in_.store(true);
+    std::string host = ack.host();
+    if (host.empty()) {
+      std::lock_guard<std::mutex> lock(settings_mu_);
+      host = connect_host_;
+    }
+    if (host.empty()) {
+      Fail("missing host");
+      return;
+    }
+    UdpClient::GetInstance().SetServerHostPort(host, static_cast<unsigned short>(port));
+    TcpClient::GetInstance().SetServerHostPort(host, static_cast<unsigned short>(port));
+    SetLoggedIn(true);
     running_.store(true);
     {
       std::lock_guard<std::mutex> lock(login_error_mu_);
@@ -717,8 +730,6 @@ void WssClient::HandleMessage(const char *data, std::size_t size) {
       client_id = client_id_;
     }
     LOG_INFO("{} login: {}", remote_, client_id);
-    SendHeartbeat();
-    ArmHeartbeat();
     return;
   }
   case hybrid::p2p::MESSAGE_TYPE_HEARTBEAT_ACK: {
@@ -895,20 +906,28 @@ void WssClient::SendHeartbeat() {
   Enqueue(bytes);
 }
 
-void WssClient::ArmHeartbeat() {
-  if (closing_.load()) {
-    return;
+void WssClient::SetLoggedIn(bool logged_in) {
+  {
+    std::lock_guard<std::mutex> lock(heartbeat_mu_);
+    logged_in_.store(logged_in);
   }
-  timer_.expires_after(heartbeat_interval_);
-  timer_.async_wait(beast::bind_front_handler(&WssClient::OnHeartbeat, this));
+  heartbeat_cv_.notify_all();
 }
 
-void WssClient::OnHeartbeat(beast::error_code ec) {
-  if (ec || closing_.load() || !logged_in_.load()) {
-    return;
-  }
-  SendHeartbeat();
-  if (!closing_.load()) {
-    ArmHeartbeat();
+void WssClient::RunHeartbeat() {
+  while (!stopping_.load()) {
+    {
+      std::unique_lock<std::mutex> lock(heartbeat_mu_);
+      heartbeat_cv_.wait(lock, [this] { return stopping_.load() || logged_in_.load(); });
+    }
+    if (stopping_.load()) {
+      return;
+    }
+    while (!stopping_.load() && logged_in_.load()) {
+      const auto next = std::chrono::steady_clock::now() + heartbeat_interval_;
+      net::post(ioc_, [this] { SendHeartbeat(); });
+      std::unique_lock<std::mutex> lock(heartbeat_mu_);
+      heartbeat_cv_.wait_until(lock, next, [this] { return stopping_.load() || !logged_in_.load(); });
+    }
   }
 }

@@ -10,32 +10,6 @@
 #include <string>
 #include <system_error>
 
-namespace {
-
-constexpr std::int64_t kMaxClockSkewMs = 5000;
-
-void FailStart(const char *what, unsigned short port, const boost::system::error_code &ec) {
-  throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
-}
-
-std::int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
-
-template <typename Message> std::string EncodeDatagram(hybrid::udp::DatagramType type, const Message &message) {
-  hybrid::udp::Datagram datagram;
-  datagram.set_type(type);
-  datagram.set_time_ms(NowMs());
-  if (!message.SerializeToString(datagram.mutable_payload())) {
-    return {};
-  }
-  std::string bytes;
-  if (!datagram.SerializeToString(&bytes)) {
-    return {};
-  }
-  return bytes;
-}
-
-} // namespace
-
 UdpServer &UdpServer::GetInstance() {
   static UdpServer instance;
   return instance;
@@ -53,6 +27,12 @@ UdpServer::~UdpServer() {
     worker_.join();
   }
 }
+
+void UdpServer::FailStart(const char *what, unsigned short port, const boost::system::error_code &ec) {
+  throw std::runtime_error(std::string(what) + " " + std::to_string(port) + ": " + ec.message());
+}
+
+std::int64_t UdpServer::NowMs() const { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 void UdpServer::Start(unsigned short port) {
   if (running_) {
@@ -114,7 +94,7 @@ void UdpServer::OnReceive(const boost::system::error_code &ec, std::size_t bytes
   const auto now = NowMs();
   const auto client_ms = datagram.time_ms();
   const auto skew_ms = client_ms > now ? client_ms - now : now - client_ms;
-  if (skew_ms > kMaxClockSkewMs) {
+  if (skew_ms > max_clock_skew_ms_) {
     DoReceive();
     return;
   }
@@ -122,6 +102,20 @@ void UdpServer::OnReceive(const boost::system::error_code &ec, std::size_t bytes
   const auto mapped_ip = remote_.address().to_string();
   const auto mapped_port = remote_.port();
   const auto peer = mapped_ip + ":" + std::to_string(mapped_port);
+  if (kicked_peers_.count(peer) != 0) {
+    DoReceive();
+    return;
+  }
+  const auto last = last_heartbeat_ms_.find(peer);
+  if (last != last_heartbeat_ms_.end() && now - last->second < min_heartbeat_interval_ms_) {
+    LOG_INFO("{} udp: heartbeat too frequent {}ms", mapped_ip, now - last->second);
+    kicked_peers_.insert(peer);
+    peers_.erase(peer);
+    last_heartbeat_ms_.erase(peer);
+    DoReceive();
+    return;
+  }
+  last_heartbeat_ms_[peer] = now;
   if (peers_.insert(peer).second) {
     LOG_INFO("udp connect {}:{}", mapped_ip, mapped_port);
   }
