@@ -486,10 +486,11 @@ Item {
                                             color: "#191919"
                                         }
                                     }
-                                    Label {
+                                    BusyIndicator {
                                         visible: modelData.mine && modelData.status === 0
-                                        text: "…"
-                                        color: "#B0B0B0"
+                                        running: visible
+                                        width: 16
+                                        height: 16
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     Rectangle {
@@ -726,25 +727,29 @@ Item {
                         textRole: "title"
                     }
                 }
-                Label {
-                    id: settingsStatus
-                    color: "#E35D5D"
-                    wrapMode: Text.Wrap
+                RowLayout {
                     Layout.fillWidth: true
-                    font.pixelSize: 13
-                }
-                Button {
-                    text: "保存"
-                    Layout.alignment: Qt.AlignRight
-                    onClicked: {
-                        const adapter = Chat.adapters.length > nicBox.currentIndex ? Chat.adapters[nicBox.currentIndex].ipv4 : ""
-                        const audioIn = Chat.audioInputs.length > audioInBox.currentIndex ? Chat.audioInputs[audioInBox.currentIndex].id : ""
-                        const audioOut = Chat.audioOutputs.length > audioOutBox.currentIndex ? Chat.audioOutputs[audioOutBox.currentIndex].id : ""
-                        const videoIn = Chat.videoInputs.length > videoInBox.currentIndex ? Chat.videoInputs[videoInBox.currentIndex].id : ""
-                        if (Chat.saveSettings(nameBox.text, blockBox.checked, sendKeyBox.currentIndex === 0, adapter, audioIn, audioOut, videoIn)) {
-                            settingsStatus.text = ""
-                        } else {
-                            settingsStatus.text = Chat.lastError
+                    spacing: 12
+                    Label {
+                        id: settingsStatus
+                        color: "#E35D5D"
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                        font.pixelSize: 22
+                    }
+                    Button {
+                        text: "保存"
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                        onClicked: {
+                            const adapter = Chat.adapters.length > nicBox.currentIndex ? Chat.adapters[nicBox.currentIndex].ipv4 : ""
+                            const audioIn = Chat.audioInputs.length > audioInBox.currentIndex ? Chat.audioInputs[audioInBox.currentIndex].id : ""
+                            const audioOut = Chat.audioOutputs.length > audioOutBox.currentIndex ? Chat.audioOutputs[audioOutBox.currentIndex].id : ""
+                            const videoIn = Chat.videoInputs.length > videoInBox.currentIndex ? Chat.videoInputs[videoInBox.currentIndex].id : ""
+                            if (Chat.saveSettings(nameBox.text, blockBox.checked, sendKeyBox.currentIndex === 0, adapter, audioIn, audioOut, videoIn)) {
+                                settingsStatus.text = "保存成功"
+                            } else {
+                                settingsStatus.text = Chat.lastError
+                            }
                         }
                     }
                 }

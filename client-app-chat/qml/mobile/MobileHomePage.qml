@@ -145,22 +145,38 @@ Item {
                     model: Chat.adapters
                     textRole: "title"
                 }
-                Label { text: Chat.status; color: "#6E6E73"; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                Label {
+                    id: mobileSettingsStatus
+                    color: "#E35D5D"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 16
+                }
                 Button {
                     text: "保存"
                     Layout.fillWidth: true
                     onClicked: {
                         const adapter = Chat.adapters.length > mobileNic.currentIndex ? Chat.adapters[mobileNic.currentIndex].ipv4 : ""
-                        Chat.saveSettings(mobileNameBox.text, mobileBlockBox.checked, mobileSendKey.currentIndex === 0, adapter, Chat.audioIn, Chat.audioOut, Chat.videoIn)
+                        if (Chat.saveSettings(mobileNameBox.text, mobileBlockBox.checked, mobileSendKey.currentIndex === 0, adapter, Chat.audioIn, Chat.audioOut, Chat.videoIn)) {
+                            mobileSettingsStatus.text = "保存成功"
+                        } else {
+                            mobileSettingsStatus.text = Chat.lastError
+                        }
                     }
                     background: Rectangle { radius: 8; color: "#07C160"; implicitHeight: 44 }
                     contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
                 Button {
+                    id: logoutButton
                     text: "退出登录"
+                    hoverEnabled: true
                     Layout.fillWidth: true
                     onClicked: Chat.logout()
-                    background: Rectangle { radius: 8; color: "#E9E9E9"; implicitHeight: 44 }
+                    background: Rectangle {
+                        radius: 8
+                        color: logoutButton.down ? "#D0D0D0" : (logoutButton.hovered ? "#DCDCDC" : "#E9E9E9")
+                        implicitHeight: 44
+                    }
                 }
             }
         }
@@ -291,6 +307,22 @@ Item {
                             font.pixelSize: 15
                             color: "#191919"
                         }
+                    }
+                    BusyIndicator {
+                        visible: modelData.mine && modelData.status === 0
+                        running: visible
+                        width: 16
+                        height: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Rectangle {
+                        visible: modelData.mine && modelData.status === 2
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#FA5151"
+                        anchors.verticalCenter: parent.verticalCenter
+                        Label { anchors.centerIn: parent; text: "!"; color: "white"; font.pixelSize: 12; font.bold: true }
                     }
                 }
             }

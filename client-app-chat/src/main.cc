@@ -1,8 +1,8 @@
 #include "chat_bridge.h"
 #include "client-app-chat-core-export.h"
 
-#include <QAbstractNativeEventFilter>
 #include <QApplication>
+#include <QBitmap>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -15,7 +15,10 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QQuickWindow>
+#include <QRegion>
+#include <QScreen>
 #include <QUrl>
+#include <QWindow>
 #include <QtMath>
 
 #include <cstdlib>
@@ -29,80 +32,43 @@
 #endif
 
 #if defined(Q_OS_WIN)
-class DesktopRoundCorners : public QObject, public QAbstractNativeEventFilter {
+class DesktopRoundCorners : public QObject {
 public:
-  explicit DesktopRoundCorners(QQuickWindow *window) : window_(window) {
-    qApp->installNativeEventFilter(this);
+  explicit DesktopRoundCorners(QQuickWindow *window)
+      : window_(window) {
     apply();
-  }
-
-  ~DesktopRoundCorners() override { qApp->removeNativeEventFilter(this); }
-
-  bool nativeEventFilter(const QByteArray &event_type, void *message,
-                         qintptr *result) override {
-    Q_UNUSED(result);
-    if (busy_ || window_ == nullptr || message == nullptr) {
-      return false;
-    }
-    if (event_type != "windows_generic_MSG" &&
-        event_type != "windows_dispatcher_MSG") {
-      return false;
-    }
-    MSG *msg = static_cast<MSG *>(message);
-    const HWND hwnd = nativeHandle();
-    if (hwnd == nullptr || msg->hwnd != hwnd) {
-      return false;
-    }
-    if (msg->message == WM_WINDOWPOSCHANGING) {
-      const auto *pos = reinterpret_cast<WINDOWPOS *>(msg->lParam);
-      if (pos != nullptr &&
-          ((pos->flags & SWP_NOSIZE) == 0 || (pos->flags & SWP_NOMOVE) == 0)) {
-        busy_ = true;
-        SetWindowRgn(hwnd, nullptr, FALSE);
-        busy_ = false;
-      }
-    } else if (msg->message == WM_WINDOWPOSCHANGED ||
-               msg->message == WM_DPICHANGED) {
-      apply();
-    }
-    return false;
+    connect(window_, &QWindow::widthChanged, this, [this] { apply(); });
+    connect(window_, &QWindow::heightChanged, this, [this] { apply(); });
+    connect(window_, &QWindow::screenChanged, this, [this](QScreen *) { apply(); });
   }
 
 private:
-  HWND nativeHandle() const {
-    return window_ == nullptr ? nullptr
-                              : reinterpret_cast<HWND>(window_->winId());
-  }
-
   void apply() {
-    const HWND hwnd = nativeHandle();
-    if (hwnd == nullptr) {
+    if (window_ == nullptr) {
       return;
     }
-    RECT client{};
-    GetClientRect(hwnd, &client);
-    const int width = client.right - client.left;
-    const int height = client.bottom - client.top;
+    const int width = window_->width();
+    const int height = window_->height();
     if (width <= 0 || height <= 0) {
       return;
     }
-    busy_ = true;
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const qreal scale = dpi == 0 ? window_->devicePixelRatio() : dpi / 96.0;
-    const int radius = qRound(25 * scale);
-    const COLORREF border = RGB(0xF5, 0xF5, 0xF7);
-    DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
-    HRGN region =
-        CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-    if (region != nullptr) {
-      SetWindowRgn(hwnd, region, TRUE);
+    const HWND hwnd = reinterpret_cast<HWND>(window_->winId());
+    if (hwnd != nullptr) {
+      const COLORREF border = RGB(0xF5, 0xF5, 0xF7);
+      DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
     }
-    window_->update();
-    busy_ = false;
+    constexpr int radius = 25;
+    QBitmap bitmap(width, height);
+    bitmap.fill(Qt::color0);
+    QPainter painter(&bitmap);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::color1);
+    painter.drawRoundedRect(0, 0, width, height, radius, radius);
+    painter.end();
+    window_->setMask(QRegion(bitmap));
   }
 
   QQuickWindow *window_ = nullptr;
-  bool busy_ = false;
 };
 #endif
 
@@ -167,8 +133,12 @@ int main(int argc, char *argv[]) {
     }
   }
 #endif
-  QObject::connect(&app, &QGuiApplication::lastWindowClosed, &chat,
-                   &ChatBridge::quit);
+  QObject::connect(&app, &QGuiApplication::lastWindowClosed, &chat, [&chat] {
+    if (chat.loggedIn() && !chat.mobile()) {
+      return;
+    }
+    chat.quit();
+  });
   const int rc = app.exec();
 #if defined(Q_OS_WIN)
   delete round_corners;

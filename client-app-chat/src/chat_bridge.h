@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+class QMenu;
 class QSystemTrayIcon;
 
 #include <memory>
@@ -169,6 +170,7 @@ private:
                const QString &action = QStringLiteral("hangup"));
   void hideCallLater();
   void ensureTray();
+  void showTrayMenu();
   void setMainWindowVisible(bool visible);
   void sendCallSignal(const QString &action);
   void replyBusy(const QString &account_id, const QString &call_id,
@@ -182,6 +184,7 @@ private:
   bool logging_in_ = false;
   bool quitting_ = false;
   QSystemTrayIcon *tray_ = nullptr;
+  QMenu *tray_menu_ = nullptr;
   bool send_on_enter_ = true;
   bool block_stranger_ = false;
   QString account_;

@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 class ChatCore {
 public:
@@ -113,6 +115,9 @@ private:
                   std::unique_lock<std::mutex> &lock);
   int FinishOutgoing(std::int64_t message_id, bool sent, const std::string &via,
                      const std::string &send_error);
+  void QueueSend(std::int64_t message_id, std::vector<std::string> targets,
+                 std::string payload);
+  void JoinSendThreads();
 
   struct IncomingMedia {
     std::int64_t message_id = 0;
@@ -121,6 +126,8 @@ private:
   };
 
   std::mutex mu_;
+  std::mutex send_threads_mu_;
+  std::vector<std::thread> send_threads_;
   std::string error_;
   std::string client_id_;
   std::string display_name_;

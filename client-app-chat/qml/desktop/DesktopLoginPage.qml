@@ -122,21 +122,23 @@ Item {
         }
 
         Button {
+            id: loginButton
             text: Chat.loggingIn ? "正在登录" : "登陆"
             enabled: !Chat.loggingIn
+            hoverEnabled: true
             Layout.fillWidth: true
             Layout.preferredHeight: 48
             font.pixelSize: 22
             onClicked: Chat.login(serverBox.editText, accountBox.editText)
             background: Rectangle {
                 radius: 10
-                color: "white"
-                border.color: "#D2D2D7"
+                color: !loginButton.enabled ? "#F5F5F7" : (loginButton.down ? "#E5E5EA" : (loginButton.hovered ? "#EBEBF0" : "white"))
+                border.color: loginButton.hovered && loginButton.enabled ? "#B8B8BE" : "#D2D2D7"
                 border.width: 1
             }
             contentItem: Label {
-                text: parent.text
-                font: parent.font
+                text: loginButton.text
+                font: loginButton.font
                 color: "#1D1D1F"
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -144,7 +146,9 @@ Item {
         }
 
         Button {
+            id: quitButton
             text: "退出"
+            hoverEnabled: true
             Layout.fillWidth: true
             Layout.preferredHeight: 48
             Layout.topMargin: 12
@@ -152,13 +156,13 @@ Item {
             onClicked: Chat.quit()
             background: Rectangle {
                 radius: 10
-                color: "white"
-                border.color: "#D2D2D7"
+                color: quitButton.down ? "#E5E5EA" : (quitButton.hovered ? "#EBEBF0" : "white")
+                border.color: quitButton.hovered ? "#B8B8BE" : "#D2D2D7"
                 border.width: 1
             }
             contentItem: Label {
-                text: parent.text
-                font: parent.font
+                text: quitButton.text
+                font: quitButton.font
                 color: "#1D1D1F"
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter

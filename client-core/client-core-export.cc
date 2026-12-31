@@ -7,10 +7,12 @@
 #include "udp_client.h"
 #include "wss_client.h"
 
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 static std::mutex error_mu;
 static std::string last_error;
@@ -78,11 +80,14 @@ extern "C" int ClientCoreCreate(const char *connect_host, const char *server_nam
     WssClient::GetInstance().SetClient(client_id, client_name);
     WssClient::GetInstance().SetHost(connect_host, server_name);
 
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 150; i++) {
       if (WssClient::GetInstance().IsLoggedIn()) {
         return 0;
       }
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (WssClient::GetInstance().IsLoggedIn()) {
+      return 0;
     }
     SetLastError(WssClient::GetInstance().GetLoginError());
     return 1;

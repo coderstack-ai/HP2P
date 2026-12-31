@@ -8,7 +8,7 @@
 #include <mutex>
 #include <string>
 
-// 基础库。保存登录过的账号、服务器和用户名。
+// 基础库。保存登录过的账号、服务器和用户名。server 为空时写入默认服务器。
 class BaseDb {
  public:
   static BaseDb& GetInstance();
@@ -57,6 +57,7 @@ class BaseDb {
   bool Exec(const char* sql, std::string& error);
   void CloseDb();
   bool OpenDb(const std::string& path, const char* schema, std::string& error);
+  bool EnsureServers(std::string& error);
 
   mutable std::mutex mu_;
   sqlite3* db_ = nullptr;

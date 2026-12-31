@@ -19,6 +19,7 @@
 #include <QMenu>
 #include <QMetaObject>
 #include <QPainter>
+#include <QCursor>
 #include <QPixmap>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -184,6 +185,8 @@ ChatBridge::~ChatBridge() {
   if (tray_ != nullptr) {
     tray_->hide();
   }
+  delete tray_menu_;
+  tray_menu_ = nullptr;
   if (login_thread_.joinable()) {
     login_thread_.join();
   }
@@ -390,19 +393,42 @@ void ChatBridge::ensureTray() {
 
   tray_ = new QSystemTrayIcon(QIcon(pixmap), this);
   tray_->setToolTip(QStringLiteral("HP2PChat"));
-  auto *menu = new QMenu();
-  auto *open_action = menu->addAction(QStringLiteral("打开"));
-  auto *exit_action = menu->addAction(QStringLiteral("退出"));
-  tray_->setContextMenu(menu);
+  tray_menu_ = new QMenu();
+  tray_menu_->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+  auto *open_action = tray_menu_->addAction(QStringLiteral("打开"));
+  auto *exit_action = tray_menu_->addAction(QStringLiteral("退出"));
   connect(open_action, &QAction::triggered, this, &ChatBridge::restoreFromTray);
   connect(exit_action, &QAction::triggered, this, &ChatBridge::quit);
   connect(tray_, &QSystemTrayIcon::activated, this,
           [this](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Context) {
+              showTrayMenu();
+              return;
+            }
             if (reason == QSystemTrayIcon::Trigger ||
                 reason == QSystemTrayIcon::DoubleClick) {
               restoreFromTray();
             }
           });
+}
+
+void ChatBridge::showTrayMenu() {
+  if (tray_menu_ == nullptr) {
+    return;
+  }
+  const QPoint pos = QCursor::pos();
+#if defined(Q_OS_WIN)
+  const HWND hwnd = reinterpret_cast<HWND>(tray_menu_->winId());
+  if (hwnd != nullptr) {
+    SetForegroundWindow(hwnd);
+  }
+#endif
+  tray_menu_->popup(pos);
+#if defined(Q_OS_WIN)
+  if (hwnd != nullptr) {
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+  }
+#endif
 }
 
 void ChatBridge::setMainWindowVisible(bool visible) {
@@ -416,7 +442,7 @@ void ChatBridge::setMainWindowVisible(bool visible) {
       window->raise();
       window->requestActivate();
     } else {
-      window->showMinimized();
+      window->hide();
     }
   }
 }

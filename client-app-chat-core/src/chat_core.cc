@@ -12,6 +12,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -508,6 +509,7 @@ int ChatCore::Init() {
 }
 
 int ChatCore::Deinit() {
+  JoinSendThreads();
   ClientCoreSetStreamHandler(nullptr, nullptr);
   ClientCoreSetMediaHandler(nullptr, nullptr);
   ClientCoreSetMediaProgressHandler(nullptr, nullptr);
@@ -1018,15 +1020,9 @@ int ChatCore::SendChatMessage(const char *session_id, const char *body) {
     return Fail(error.empty() ? "保存消息失败" : error);
   }
   const std::string payload = client_id_ + "\n" + body;
-  const std::string target = obj;
-  lock.unlock();
-  std::string via;
-  const bool sent = SendPayload(target, payload, error, &via);
-  lock.lock();
-  if (!sent) {
-    LOG_ERROR("send chat message failed: send payload failed: {}", error);
-  }
-  return FinishOutgoing(message_id, sent, via, error);
+  QueueSend(message_id, {obj}, payload);
+  ClearError();
+  return 0;
 }
 
 int ChatCore::SendChatFile(const char *session_id, const char *file_path) {
@@ -1529,29 +1525,58 @@ int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group, const 
     return Fail(error.empty() ? "保存消息失败" : error);
   }
   const std::string payload = client_id_ + "\nHP2PGROUP\n" + std::string(group.group_id) + "\n" + wire_body;
-  const auto members = SplitMembers(group.members);
-  lock.unlock();
-  bool sent = false;
-  std::string last_error;
-  std::string via;
-  for (const auto &member : members) {
+  std::vector<std::string> targets;
+  for (const auto &member : SplitMembers(group.members)) {
     if (member == client_id_ || !IsClientId(member.c_str())) {
       continue;
     }
-    std::string send_error;
-    std::string send_via;
-    if (SendPayload(member, payload, send_error, &send_via)) {
-      sent = true;
-      if (via.empty()) {
-        via = send_via;
+    targets.push_back(member);
+  }
+  QueueSend(message_id, std::move(targets), payload);
+  ClearError();
+  return 0;
+}
+
+void ChatCore::QueueSend(std::int64_t message_id, std::vector<std::string> targets,
+                         std::string payload) {
+  std::lock_guard<std::mutex> guard(send_threads_mu_);
+  send_threads_.emplace_back([this, message_id, targets = std::move(targets),
+                              payload = std::move(payload)]() mutable {
+    bool sent = false;
+    std::string via;
+    std::string last_error;
+    for (const auto &target : targets) {
+      std::string send_error;
+      std::string send_via;
+      if (SendPayload(target, payload, send_error, &send_via)) {
+        sent = true;
+        if (via.empty()) {
+          via = send_via;
+        }
+      } else {
+        last_error = send_error;
+        LOG_ERROR("send payload to {} failed: {}", target, send_error);
       }
-    } else {
-      last_error = send_error;
-      LOG_ERROR("send group message to {} failed: {}", member, send_error);
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+      return;
+    }
+    FinishOutgoing(message_id, sent, via, last_error);
+  });
+}
+
+void ChatCore::JoinSendThreads() {
+  std::vector<std::thread> threads;
+  {
+    std::lock_guard<std::mutex> guard(send_threads_mu_);
+    threads.swap(send_threads_);
+  }
+  for (auto &thread : threads) {
+    if (thread.joinable()) {
+      thread.join();
     }
   }
-  lock.lock();
-  return FinishOutgoing(message_id, sent, via, last_error);
 }
 
 int ChatCore::FinishOutgoing(std::int64_t message_id, bool sent, const std::string &via, const std::string &send_error) {
