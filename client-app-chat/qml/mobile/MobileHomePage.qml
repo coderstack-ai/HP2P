@@ -9,6 +9,16 @@ Item {
     property string overlay: ""
     property var groupPicked: ({})
     property string mediaMenuUrl: ""
+    property bool showLogs: false
+    property string logText: ""
+
+    function openLogs() {
+        logText = Chat.readLogs()
+        showLogs = true
+        Qt.callLater(function() {
+            logArea.cursorPosition = logArea.length
+        })
+    }
 
     function showMediaMenu(url) {
         if (!url || url.length === 0) {
@@ -82,9 +92,16 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                text: "+"
+                width: 48
+                height: 48
+                text: Chat.nav === "groups" ? "创建群组" : "添加好友"
                 onClicked: root.overlay = Chat.nav === "groups" ? "group" : "friend"
                 background: Item {}
+                contentItem: NavIcon {
+                    name: "add"
+                    iconSize: 18
+                    iconColor: "#5A5A5A"
+                }
             }
         }
 
@@ -201,6 +218,18 @@ Item {
                     contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
                 Button {
+                    id: logButton
+                    text: "查看日志"
+                    hoverEnabled: true
+                    Layout.fillWidth: true
+                    onClicked: root.openLogs()
+                    background: Rectangle {
+                        radius: 8
+                        color: logButton.down ? "#D0D0D0" : (logButton.hovered ? "#DCDCDC" : "#E9E9E9")
+                        implicitHeight: 44
+                    }
+                }
+                Button {
                     id: logoutButton
                     text: "退出登录"
                     hoverEnabled: true
@@ -217,17 +246,17 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
+            Layout.preferredHeight: 80
             color: "#F7F7F7"
             RowLayout {
                 anchors.fill: parent
                 Repeater {
                     model: [
-                        { id: "chats", label: "聊天" },
-                        { id: "contacts", label: "通讯录" },
-                        { id: "groups", label: "群组" },
-                        { id: "lan", label: "附近" },
-                        { id: "settings", label: "我" }
+                        { id: "chats", icon: "chat", label: "聊天" },
+                        { id: "contacts", icon: "contacts", label: "通讯录" },
+                        { id: "groups", icon: "groups", label: "群组" },
+                        { id: "lan", icon: "lan", label: "附近" },
+                        { id: "settings", icon: "settings", label: "我" }
                     ]
                     delegate: Button {
                         Layout.fillWidth: true
@@ -235,12 +264,10 @@ Item {
                         text: modelData.label
                         onClicked: Chat.nav = modelData.id
                         background: Item {}
-                        contentItem: Label {
-                            text: parent.text
-                            color: Chat.nav === modelData.id ? "#07C160" : "#7A7A7A"
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            font.pixelSize: 13
+                        contentItem: NavIcon {
+                            name: modelData.icon
+                            iconSize: 22
+                            iconColor: Chat.nav === modelData.id ? "#07C160" : "#7A7A7A"
                         }
                     }
                 }
@@ -347,7 +374,7 @@ Item {
                     }
                     Rectangle {
                         visible: modelData.isFile
-                        width: visible ? Math.min(parent.parent.width * 0.7, 248) : 0
+                        width: visible ? Math.min(parent.parent.width * 0.78, 300) : 0
                         height: visible ? mobileFileRow.implicitHeight + 16 : 0
                         radius: 6
                         color: modelData.mine ? "#95EC69" : "white"
@@ -356,17 +383,20 @@ Item {
                             anchors.centerIn: parent
                             spacing: 8
                             Image {
-                                width: 36
-                                height: 36
+                                width: 72
+                                height: 72
                                 fillMode: Image.PreserveAspectFit
-                                source: modelData.mediaKind === "video" ? "qrc:/qt/qml/Hp2pChat/ico/video.png"
-                                      : modelData.mediaKind === "audio" ? "qrc:/qt/qml/Hp2pChat/ico/audio.png"
-                                      : modelData.mediaKind === "image" ? "qrc:/qt/qml/Hp2pChat/ico/image.png"
-                                      : "qrc:/qt/qml/Hp2pChat/ico/file.png"
+                                sourceSize: Qt.size(256, 256)
+                                smooth: true
+                                mipmap: true
+                                source: modelData.mediaKind === "video" ? "qrc:/qt/qml/Hp2pChat/ico/video.ico"
+                                      : modelData.mediaKind === "audio" ? "qrc:/qt/qml/Hp2pChat/ico/audio.ico"
+                                      : modelData.mediaKind === "image" ? "qrc:/qt/qml/Hp2pChat/ico/image.ico"
+                                      : "qrc:/qt/qml/Hp2pChat/ico/file.ico"
                             }
                             Column {
                                 id: mobileFileCol
-                                width: parent.parent.width - 64
+                                width: parent.parent.width - 100
                                 spacing: 4
                                 anchors.verticalCenter: parent.verticalCenter
                                 Label {
@@ -588,6 +618,69 @@ Item {
         fileMode: FileDialog.SaveFile
         nameFilters: ["所有文件 (*)"]
         onAccepted: Chat.saveMedia(root.mediaMenuUrl, selectedFile)
+    }
+
+    Rectangle {
+        visible: root.showLogs
+        anchors.fill: parent
+        color: "#F5F5F5"
+        z: 20
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 52
+                color: "#EDEDED"
+                Button {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "返回"
+                    onClicked: root.showLogs = false
+                    background: Item {}
+                }
+                Label {
+                    anchors.centerIn: parent
+                    text: "日志"
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
+                    color: "#191919"
+                }
+                Button {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "刷新"
+                    onClicked: root.openLogs()
+                    background: Item {}
+                }
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                TextArea {
+                    id: logArea
+                    readOnly: true
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    text: root.logText
+                    font.pixelSize: 12
+                    font.family: "monospace"
+                    color: "#191919"
+                    background: Rectangle { color: "#F5F5F5" }
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: Chat
+        function onNavChanged() {
+            if (Chat.nav !== "settings") {
+                root.showLogs = false
+            }
+        }
     }
 
     Menu {

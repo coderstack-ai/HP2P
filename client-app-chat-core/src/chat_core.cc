@@ -634,6 +634,32 @@ int ChatCore::Deinit() {
 
 void ChatCore::Shutdown() { Deinit(); }
 
+int ChatCore::GetDataDir(char *buffer, int capacity) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (buffer == nullptr || capacity <= 0) {
+    return Fail("日志目录缓冲区无效");
+  }
+  if (db_dir_.empty()) {
+    buffer[0] = '\0';
+    return Fail("日志目录不可用");
+  }
+  const std::size_t length = db_dir_.size();
+  const std::size_t copy = length < static_cast<std::size_t>(capacity - 1) ? length : static_cast<std::size_t>(capacity - 1);
+  if (copy > 0) {
+    std::memcpy(buffer, db_dir_.data(), copy);
+  }
+  buffer[copy] = '\0';
+  ClearError();
+  return 0;
+}
+
+int ChatCore::FlushLogs() {
+  if (logger_is_init.load() && global_log) {
+    global_log->flush();
+  }
+  return 0;
+}
+
 int ChatCore::GetServers(ChatServer *items, int capacity, int *total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!BaseDb::GetInstance().IsOpen()) {

@@ -83,6 +83,12 @@ CHAT_CORE_API int ChatCoreDeinit(void);
 
 CHAT_CORE_API void ChatCoreShutdown(void);
 
+/* 读取当前数据库和日志目录。成功返回 0。 */
+CHAT_CORE_API int ChatCoreGetDataDir(char *buffer, int capacity);
+
+/* 把尚未落盘的日志写入文件。成功返回 0。 */
+CHAT_CORE_API int ChatCoreFlushLogs(void);
+
 /* 读取登录过的服务器，最近使用的在前。打开数据库后即可调用。成功返回 0。 */
 CHAT_CORE_API int ChatCoreGetServers(ChatServer *items, int capacity,
                                      int *total);

@@ -101,7 +101,7 @@ Item {
         spacing: 0
 
         Rectangle {
-            Layout.preferredWidth: 54
+            Layout.preferredWidth: 72
             Layout.fillHeight: true
             color: "#E6E6E6"
 
@@ -139,8 +139,8 @@ Item {
                     ]
                     delegate: Button {
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.preferredWidth: 40
-                        Layout.preferredHeight: 40
+                        Layout.preferredWidth: 52
+                        Layout.preferredHeight: 52
                         hoverEnabled: true
                         onClicked: {
                             root.showSettings = false
@@ -163,11 +163,11 @@ Item {
 
                 Button {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
                     hoverEnabled: true
                     onClicked: root.openSettings()
-                    background: Rectangle { radius: 16; color: "#D8D8D8" }
+                    background: Rectangle { radius: 22; color: "#D8D8D8" }
                     contentItem: NavIcon {
                         name: "settings"
                         iconSize: 14
@@ -179,12 +179,12 @@ Item {
                 }
                 Button {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
                     Layout.bottomMargin: 14
                     hoverEnabled: true
                     onClicked: Chat.hideToTray()
-                    background: Rectangle { radius: 16; color: "#D8D8D8" }
+                    background: Rectangle { radius: 22; color: "#D8D8D8" }
                     contentItem: NavIcon {
                         name: "close"
                         iconSize: 12
@@ -230,8 +230,8 @@ Item {
                                 onTextChanged: Chat.search = text
                             }
                             Button {
-                                Layout.preferredWidth: 28
-                                Layout.preferredHeight: 28
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
                                 hoverEnabled: true
                                 onClicked: {
                                     if (Chat.nav === "groups") {
@@ -525,7 +525,7 @@ Item {
                                     }
                                     Rectangle {
                                         visible: modelData.isFile
-                                        width: visible ? 248 : 0
+                                        width: visible ? 300 : 0
                                         height: visible ? fileRow.implicitHeight + 16 : 0
                                         radius: 4
                                         color: modelData.mine ? "#95EC69" : "white"
@@ -534,13 +534,16 @@ Item {
                                             anchors.centerIn: parent
                                             spacing: 8
                                             Image {
-                                                width: 36
-                                                height: 36
+                                                width: 72
+                                                height: 72
                                                 fillMode: Image.PreserveAspectFit
-                                                source: modelData.mediaKind === "video" ? "qrc:/qt/qml/Hp2pChat/ico/video.png"
-                                                      : modelData.mediaKind === "audio" ? "qrc:/qt/qml/Hp2pChat/ico/audio.png"
-                                                      : modelData.mediaKind === "image" ? "qrc:/qt/qml/Hp2pChat/ico/image.png"
-                                                      : "qrc:/qt/qml/Hp2pChat/ico/file.png"
+                                                sourceSize: Qt.size(256, 256)
+                                                smooth: true
+                                                mipmap: true
+                                                source: modelData.mediaKind === "video" ? "qrc:/qt/qml/Hp2pChat/ico/video.ico"
+                                                      : modelData.mediaKind === "audio" ? "qrc:/qt/qml/Hp2pChat/ico/audio.ico"
+                                                      : modelData.mediaKind === "image" ? "qrc:/qt/qml/Hp2pChat/ico/image.ico"
+                                                      : "qrc:/qt/qml/Hp2pChat/ico/file.ico"
                                             }
                                             Column {
                                                 id: fileCol
@@ -669,8 +672,8 @@ Item {
                                 anchors.rightMargin: 12
                                 spacing: 8
                                 Button {
-                                    Layout.preferredWidth: 32
-                                    Layout.preferredHeight: 32
+                                    Layout.preferredWidth: 44
+                                    Layout.preferredHeight: 44
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["图片 (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"]; fileDialog.open() }
@@ -681,8 +684,8 @@ Item {
                                     ToolTip.delay: 400
                                 }
                                 Button {
-                                    Layout.preferredWidth: 32
-                                    Layout.preferredHeight: 32
+                                    Layout.preferredWidth: 44
+                                    Layout.preferredHeight: 44
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["视频 (*.mp4 *.mov *.mkv *.avi)"]; fileDialog.open() }
@@ -693,8 +696,8 @@ Item {
                                     ToolTip.delay: 400
                                 }
                                 Button {
-                                    Layout.preferredWidth: 32
-                                    Layout.preferredHeight: 32
+                                    Layout.preferredWidth: 44
+                                    Layout.preferredHeight: 44
                                     Layout.fillWidth: false
                                     hoverEnabled: true
                                     onClicked: { fileDialog.nameFilters = ["所有文件 (*)"]; fileDialog.open() }
@@ -706,8 +709,8 @@ Item {
                                 }
                                 Item { Layout.fillWidth: true }
                                 Button {
-                                    Layout.preferredWidth: 32
-                                    Layout.preferredHeight: 32
+                                    Layout.preferredWidth: 44
+                                    Layout.preferredHeight: 44
                                     Layout.fillWidth: false
                                     enabled: Chat.canCall
                                     hoverEnabled: true
@@ -723,8 +726,8 @@ Item {
                                     ToolTip.delay: 400
                                 }
                                 Button {
-                                    Layout.preferredWidth: 32
-                                    Layout.preferredHeight: 32
+                                    Layout.preferredWidth: 44
+                                    Layout.preferredHeight: 44
                                     Layout.fillWidth: false
                                     enabled: Chat.canCall
                                     hoverEnabled: true

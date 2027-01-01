@@ -131,6 +131,7 @@ public:
                                 bool send_on_enter, const QString &adapter_ipv4,
                                 const QString &audio_in, const QString &audio_out,
                                 const QString &video_in);
+  Q_INVOKABLE QString readLogs();
   Q_INVOKABLE QString avatarText(const QString &title) const;
   Q_INVOKABLE void startVoiceCall();
   Q_INVOKABLE void startVideoCall();

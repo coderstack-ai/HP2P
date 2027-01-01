@@ -12,6 +12,14 @@ extern "C" int ChatCoreDeinit(void) { return ChatCore::GetInstance().Deinit(); }
 
 extern "C" void ChatCoreShutdown(void) { ChatCore::GetInstance().Shutdown(); }
 
+extern "C" int ChatCoreGetDataDir(char *buffer, int capacity) {
+  return ChatCore::GetInstance().GetDataDir(buffer, capacity);
+}
+
+extern "C" int ChatCoreFlushLogs(void) {
+  return ChatCore::GetInstance().FlushLogs();
+}
+
 extern "C" int ChatCoreGetServers(ChatServer *items, int capacity, int *total) {
   return ChatCore::GetInstance().GetServers(items, capacity, total);
 }

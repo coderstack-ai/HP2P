@@ -39,6 +39,7 @@
 #include <QVariantMap>
 #include <QWindow>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -1162,6 +1163,71 @@ bool ChatBridge::saveSettings(const QString &name, bool block_stranger,
   loadSettings();
   setStatus({});
   return true;
+}
+
+QString ChatBridge::readLogs() {
+  ChatCoreFlushLogs();
+  char dir_buffer[1024] = {};
+  if (ChatCoreGetDataDir(dir_buffer, static_cast<int>(sizeof(dir_buffer))) != 0) {
+    return QStringLiteral("无法读取日志目录");
+  }
+  const QDir dir(Clip(dir_buffer, sizeof(dir_buffer)));
+  if (!dir.exists()) {
+    return QStringLiteral("无法读取日志目录");
+  }
+
+  auto files = dir.entryInfoList(QStringList{QStringLiteral("chat-core-*.log")},
+                                 QDir::Files, QDir::NoSort);
+  std::sort(files.begin(), files.end(),
+            [](const QFileInfo &left, const QFileInfo &right) {
+              return left.lastModified() > right.lastModified();
+            });
+  if (files.isEmpty()) {
+    return QStringLiteral("暂无日志");
+  }
+
+  constexpr int kMaxBytes = 256 * 1024;
+  int remaining = kMaxBytes;
+  bool truncated = false;
+  QStringList chunks;
+  for (const auto &info : files) {
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+    QFile file(info.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly)) {
+      continue;
+    }
+    QByteArray data = file.readAll();
+    if (data.size() > remaining) {
+      data = data.right(remaining);
+      const int newline = data.indexOf('\n');
+      if (newline >= 0 && newline + 1 < data.size()) {
+        data = data.mid(newline + 1);
+      }
+      truncated = true;
+      remaining = 0;
+    } else {
+      remaining -= data.size();
+    }
+    QString chunk = QStringLiteral("===== ") + info.fileName() +
+                    QStringLiteral(" =====\n");
+    chunk += QString::fromUtf8(data);
+    if (!chunk.endsWith(QLatin1Char('\n'))) {
+      chunk += QLatin1Char('\n');
+    }
+    chunks.prepend(chunk);
+  }
+  if (chunks.isEmpty()) {
+    return QStringLiteral("暂无日志");
+  }
+  QString text;
+  if (truncated) {
+    text += QStringLiteral("日志较长，仅显示最近内容\n\n");
+  }
+  text += chunks.join(QString());
+  return text;
 }
 
 QString ChatBridge::avatarText(const QString &title) const {

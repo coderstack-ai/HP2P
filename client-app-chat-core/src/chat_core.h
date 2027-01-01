@@ -21,6 +21,8 @@ public:
   int Init();
   int Deinit();
   void Shutdown();
+  int GetDataDir(char *buffer, int capacity);
+  int FlushLogs();
   int GetServers(ChatServer *items, int capacity, int *total);
   int GetUsernames(ChatUsername *items, int capacity, int *total);
   int Login(const char *connect_host, const char *server_name,

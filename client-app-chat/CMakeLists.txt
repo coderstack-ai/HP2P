@@ -40,10 +40,54 @@ qt_add_qml_module(client-app-chat
     qml/mobile/MobileLoginPage.qml
     qml/mobile/MobileHomePage.qml
   RESOURCES
-    ico/file.png
-    ico/video.png
-    ico/audio.png
-    ico/image.png)
+    ico/file.ico
+    ico/video.ico
+    ico/audio.ico
+    ico/image.ico
+    ico/chat-gray.ico
+    ico/chat-green.ico
+    ico/chat-dark.ico
+    ico/chat-muted.ico
+    ico/contacts-gray.ico
+    ico/contacts-green.ico
+    ico/contacts-dark.ico
+    ico/contacts-muted.ico
+    ico/groups-gray.ico
+    ico/groups-green.ico
+    ico/groups-dark.ico
+    ico/groups-muted.ico
+    ico/lan-gray.ico
+    ico/lan-green.ico
+    ico/lan-dark.ico
+    ico/lan-muted.ico
+    ico/settings-gray.ico
+    ico/settings-green.ico
+    ico/settings-dark.ico
+    ico/settings-muted.ico
+    ico/close-gray.ico
+    ico/close-green.ico
+    ico/close-dark.ico
+    ico/close-muted.ico
+    ico/add-gray.ico
+    ico/add-green.ico
+    ico/add-dark.ico
+    ico/add-muted.ico
+    ico/phone-gray.ico
+    ico/phone-green.ico
+    ico/phone-dark.ico
+    ico/phone-muted.ico
+    ico/photo-gray.ico
+    ico/photo-green.ico
+    ico/photo-dark.ico
+    ico/photo-muted.ico
+    ico/camera-gray.ico
+    ico/camera-green.ico
+    ico/camera-dark.ico
+    ico/camera-muted.ico
+    ico/document-gray.ico
+    ico/document-green.ico
+    ico/document-dark.ico
+    ico/document-muted.ico)
 
 target_include_directories(client-app-chat PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -112,6 +156,7 @@ if(ANDROID)
       "$<TARGET_FILE:client-app-chat-core>")
   # Qt 的 client-app-chat_make_apk 已经会生成 APK，并加入默认的 all。
   # 不要再对同一个 APK 文件建目标，否则会再跑一次 androiddeployqt，和 Qt 的打包抢同一个输出目录。
+  # APK 签名放到根目录配置结束之后，那时 Qt 才创建 client-app-chat_make_apk。
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/android-build/client-app-chat.apk"
     DESTINATION client-app-chat
     RENAME HP2PChat.apk)

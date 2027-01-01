@@ -387,3 +387,28 @@ if(UNIX AND NOT ANDROID AND NOT APPLE AND TARGET client-app-chat)
   unset(_hp2p_ossl_libdir)
 endif()
 
+if(ANDROID AND TARGET client-app-chat)
+  # 放到根目录最后再延期执行，确保 Qt 已经创建 client-app-chat_make_apk。
+  function(hp2p_add_sign_apk_target)
+    if(NOT TARGET client-app-chat_make_apk)
+      message(FATAL_ERROR "未找到 client-app-chat_make_apk，无法签名 APK")
+    endif()
+    set(_hp2p_android_sdk "${ANDROID_SDK_ROOT}")
+    if(NOT _hp2p_android_sdk)
+      set(_hp2p_android_sdk "$ENV{ANDROID_SDK_ROOT}")
+    endif()
+    add_custom_target(hp2p_sign_apk ALL
+      COMMAND "${CMAKE_COMMAND}"
+              "-DHP2P_APK=${CMAKE_BINARY_DIR}/client-app-chat/android-build/client-app-chat.apk"
+              "-DHP2P_KEYSTORE=${CMAKE_SOURCE_DIR}/client-app-chat/android/hp2pchat.keystore"
+              "-DHP2P_KEY_ALIAS=hp2pchat"
+              "-DHP2P_STOREPASS=123456"
+              "-DHP2P_ANDROID_SDK=${_hp2p_android_sdk}"
+              -P "${CMAKE_SOURCE_DIR}/client-app-chat/cmake/sign_android_apk.cmake"
+      DEPENDS client-app-chat_make_apk
+      COMMENT "Sign HP2PChat APK"
+      VERBATIM)
+  endfunction()
+  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL hp2p_add_sign_apk_target)
+endif()
+
