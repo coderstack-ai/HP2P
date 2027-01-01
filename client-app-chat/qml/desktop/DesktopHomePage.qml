@@ -10,6 +10,23 @@ Item {
     property bool showSettings: false
     property string overlay: ""
     property var groupPicked: ({})
+    property string mediaMenuUrl: ""
+
+    function showMediaMenu(url) {
+        if (!url || url.length === 0) {
+            return
+        }
+        mediaMenuUrl = url
+        mediaMenu.popup()
+    }
+
+    function openSaveMedia() {
+        const suggested = Chat.mediaSaveUrl(mediaMenuUrl)
+        if (suggested.length > 0) {
+            saveMediaDialog.currentFile = suggested
+        }
+        saveMediaDialog.open()
+    }
 
     function openSelected(item) {
         selected = item
@@ -28,6 +45,15 @@ Item {
         Chat.sendText(body)
         inputBox.clear()
         Qt.callLater(function() { inputBox.clear() })
+    }
+
+    function sendDropped(urls) {
+        if (!urls) {
+            return
+        }
+        for (let i = 0; i < urls.length; ++i) {
+            Chat.sendFile(urls[i])
+        }
     }
 
     function indexByValue(list, key, value) {
@@ -471,9 +497,80 @@ Item {
                                             font.weight: Font.DemiBold
                                         }
                                     }
+                                    Image {
+                                        visible: modelData.isImage
+                                        source: modelData.mediaUrl
+                                        width: visible ? Math.min(240, sourceSize.width > 0 ? sourceSize.width : 240) : 0
+                                        height: visible ? (sourceSize.width > 0 ? width * sourceSize.height / sourceSize.width : 160) : 0
+                                        fillMode: Image.PreserveAspectFit
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            onClicked: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    root.showMediaMenu(modelData.mediaUrl)
+                                                } else {
+                                                    Chat.openMedia(modelData.mediaUrl)
+                                                }
+                                            }
+                                        }
+                                    }
                                     Rectangle {
-                                        width: Math.min(420, bodyLabel.implicitWidth + 20)
-                                        height: bodyLabel.implicitHeight + 16
+                                        visible: modelData.isFile
+                                        width: visible ? 248 : 0
+                                        height: visible ? fileRow.implicitHeight + 16 : 0
+                                        radius: 4
+                                        color: modelData.mine ? "#95EC69" : "white"
+                                        Row {
+                                            id: fileRow
+                                            anchors.centerIn: parent
+                                            spacing: 8
+                                            Image {
+                                                width: 36
+                                                height: 36
+                                                fillMode: Image.PreserveAspectFit
+                                                source: modelData.mediaKind === "video" ? "qrc:/qt/qml/Hp2pChat/ico/video.png"
+                                                      : modelData.mediaKind === "audio" ? "qrc:/qt/qml/Hp2pChat/ico/audio.png"
+                                                      : modelData.mediaKind === "image" ? "qrc:/qt/qml/Hp2pChat/ico/image.png"
+                                                      : "qrc:/qt/qml/Hp2pChat/ico/file.png"
+                                            }
+                                            Column {
+                                                id: fileCol
+                                                width: 180
+                                                spacing: 4
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                Label {
+                                                    width: parent.width
+                                                    text: modelData.mediaName
+                                                    elide: Text.ElideMiddle
+                                                    font.pixelSize: 14
+                                                    color: "#191919"
+                                                }
+                                                Label {
+                                                    width: parent.width
+                                                    text: modelData.receiving ? ("接收中 " + modelData.progress + "%") : modelData.body
+                                                    font.pixelSize: 12
+                                                    color: "#5A5A5A"
+                                                }
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            enabled: !modelData.receiving && modelData.mediaUrl.length > 0
+                                            onClicked: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    root.showMediaMenu(modelData.mediaUrl)
+                                                } else {
+                                                    Chat.openMedia(modelData.mediaUrl)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        visible: !modelData.isImage && !modelData.isFile
+                                        width: visible ? Math.min(420, bodyLabel.implicitWidth + 20) : 0
+                                        height: visible ? bodyLabel.implicitHeight + 16 : 0
                                         radius: 4
                                         color: modelData.mine ? "#95EC69" : "white"
                                         Label {
@@ -631,7 +728,7 @@ Item {
                             Layout.preferredHeight: 120
                             wrapMode: TextEdit.Wrap
                             font.pixelSize: 14
-                            background: Rectangle { color: "#F7F7F7" }
+                            background: Rectangle { color: inputDrop.containsDrag ? "#EAF7EF" : "#F7F7F7" }
                             Keys.onPressed: function(event) {
                                 const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                                 if (!enter) {
@@ -641,6 +738,16 @@ Item {
                                 if (Chat.sendOnEnter ? !shift : shift) {
                                     event.accepted = true
                                     root.sendCurrent()
+                                }
+                            }
+                            DropArea {
+                                id: inputDrop
+                                anchors.fill: parent
+                                keys: ["text/uri-list"]
+                                onEntered: function(drag) { drag.acceptProposedAction() }
+                                onDropped: function(drop) {
+                                    root.sendDropped(drop.urls)
+                                    drop.acceptProposedAction()
                                 }
                             }
                         }
@@ -896,6 +1003,60 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    FileDialog {
+        id: saveMediaDialog
+        title: "另存为"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["所有文件 (*)"]
+        onAccepted: Chat.saveMedia(root.mediaMenuUrl, selectedFile)
+    }
+
+    Menu {
+        id: mediaMenu
+        width: 128
+        padding: 4
+        background: Rectangle {
+            radius: 8
+            color: "#F7F7F7"
+            border.color: "#E6E6E6"
+            border.width: 1
+        }
+        MenuItem {
+            text: "打开文件位置"
+            implicitWidth: 120
+            implicitHeight: 30
+            background: Rectangle {
+                radius: 6
+                color: parent.highlighted ? "#E7F4EC" : "transparent"
+            }
+            contentItem: Label {
+                text: parent.text
+                font.pixelSize: 13
+                color: "#333333"
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 10
+            }
+            onTriggered: Chat.openMediaFolder(root.mediaMenuUrl)
+        }
+        MenuItem {
+            text: "另存为.."
+            implicitWidth: 120
+            implicitHeight: 30
+            background: Rectangle {
+                radius: 6
+                color: parent.highlighted ? "#E7F4EC" : "transparent"
+            }
+            contentItem: Label {
+                text: parent.text
+                font.pixelSize: 13
+                color: "#333333"
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 10
+            }
+            onTriggered: root.openSaveMedia()
         }
     }
 }

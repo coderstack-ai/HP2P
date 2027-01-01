@@ -7,8 +7,12 @@
 #include <QCameraDevice>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFont>
 #include <QAction>
 #include <QApplication>
@@ -21,6 +25,7 @@
 #include <QPainter>
 #include <QCursor>
 #include <QPixmap>
+#include <QProcess>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
@@ -42,6 +47,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shlobj.h>
 #endif
 
 namespace {
@@ -715,7 +721,50 @@ void ChatBridge::refreshMessages() {
     for (int i = 0; i < total; ++i) {
       const auto &row = rows[static_cast<size_t>(i)];
       const auto sender = Clip(row.sender_id, 16);
-      const auto body = Clip(row.body, 2048);
+      const auto raw_body = Clip(row.body, 2048);
+      QString body = raw_body;
+      QString media_url;
+      QString media_name;
+      QString media_kind;
+      int progress = -1;
+      bool receiving = false;
+      bool image = false;
+      bool file = false;
+      if (raw_body.startsWith(QLatin1Char('{'))) {
+        const auto doc = QJsonDocument::fromJson(raw_body.toUtf8());
+        if (doc.isObject()) {
+          const auto media = doc.object();
+          media_kind = media.value(QStringLiteral("kind")).toString();
+          media_name = media.value(QStringLiteral("name")).toString();
+          if (!media_kind.isEmpty() && !media_name.isEmpty()) {
+            const auto path = media.value(QStringLiteral("path")).toString();
+            if (!path.isEmpty()) {
+              media_url = QUrl::fromLocalFile(path).toString();
+            }
+            receiving = media.value(QStringLiteral("receiving")).toBool();
+            if (media.contains(QStringLiteral("progress"))) {
+              progress = media.value(QStringLiteral("progress")).toInt();
+            }
+            image = media_kind == QLatin1String("image");
+            file = media_kind == QLatin1String("file") ||
+                   media_kind == QLatin1String("video") ||
+                   media_kind == QLatin1String("audio") || image;
+            if (image) {
+              body = QStringLiteral("[图片] ") + media_name;
+            } else if (media_kind == QLatin1String("video")) {
+              body = QStringLiteral("[视频] ") + media_name;
+            } else if (media_kind == QLatin1String("audio")) {
+              body = QStringLiteral("[音频] ") + media_name;
+            } else {
+              body = QStringLiteral("[文件] ") + media_name;
+            }
+            if (receiving && progress >= 0) {
+              body += QStringLiteral(" ") + QString::number(progress) +
+                      QLatin1Char('%');
+            }
+          }
+        }
+      }
       QVariantMap item;
       item.insert(QStringLiteral("senderId"), sender);
       item.insert(QStringLiteral("mine"), sender == account_);
@@ -729,11 +778,15 @@ void ChatBridge::refreshMessages() {
       if (show_time) {
         last_shown = row.sent_at_ms;
       }
-      const bool image = IsImageName(body);
-      item.insert(QStringLiteral("isImage"), image);
+      item.insert(QStringLiteral("isImage"),
+                  image && !receiving && !media_url.isEmpty());
       item.insert(QStringLiteral("isFile"),
-                  body.startsWith("[文件]") || body.startsWith("[视频]") ||
-                      body.contains('/') || body.contains('\\'));
+                  file && !(image && !receiving && !media_url.isEmpty()));
+      item.insert(QStringLiteral("mediaUrl"), media_url);
+      item.insert(QStringLiteral("mediaName"), media_name);
+      item.insert(QStringLiteral("mediaKind"), media_kind);
+      item.insert(QStringLiteral("progress"), progress);
+      item.insert(QStringLiteral("receiving"), receiving);
       next.push_back(item);
     }
   }
@@ -755,6 +808,82 @@ bool ChatBridge::sendText(const QString &body) {
     return false;
   }
   return true;
+}
+
+bool ChatBridge::openMedia(const QString &url) {
+  const QUrl parsed(url);
+  if (!parsed.isLocalFile() || !QFileInfo::exists(parsed.toLocalFile())) {
+    return false;
+  }
+  return QDesktopServices::openUrl(parsed);
+}
+
+bool ChatBridge::openMediaFolder(const QString &url) {
+  const QString local = LocalPath(url);
+  const QFileInfo info(local);
+  if (local.isEmpty() || !info.exists()) {
+    return false;
+  }
+#if defined(Q_OS_WIN)
+  const QString native = QDir::toNativeSeparators(info.absoluteFilePath());
+  PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(
+      reinterpret_cast<LPCWSTR>(native.utf16()));
+  if (pidl != nullptr) {
+    const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+    ILFree(pidl);
+    if (SUCCEEDED(hr)) {
+      return true;
+    }
+  }
+  QProcess process;
+  process.setProgram(QStringLiteral("explorer.exe"));
+  process.setNativeArguments(QStringLiteral("/select,\"") + native +
+                             QLatin1Char('"'));
+  return process.startDetached();
+#else
+  return QDesktopServices::openUrl(
+      QUrl::fromLocalFile(info.absolutePath()));
+#endif
+}
+
+QString ChatBridge::mediaFileName(const QString &url) const {
+  const QUrl parsed(url);
+  if (!parsed.isLocalFile()) {
+    return {};
+  }
+  return QFileInfo(parsed.toLocalFile()).fileName();
+}
+
+QString ChatBridge::mediaSaveUrl(const QString &url) const {
+  const QString name = mediaFileName(url);
+  if (name.isEmpty()) {
+    return {};
+  }
+  QString dir =
+      QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+  if (dir.isEmpty()) {
+    dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+  }
+  return QUrl::fromLocalFile(QDir(dir).filePath(name)).toString();
+}
+
+bool ChatBridge::saveMedia(const QString &url, const QString &dest) {
+  const QUrl parsed(url);
+  if (!parsed.isLocalFile()) {
+    return false;
+  }
+  const QString source = parsed.toLocalFile();
+  const QString target = QFileInfo(LocalPath(dest)).absoluteFilePath();
+  if (source.isEmpty() || target.isEmpty() || !QFileInfo::exists(source)) {
+    return false;
+  }
+  if (QFileInfo(source).absoluteFilePath() == target) {
+    return true;
+  }
+  if (QFileInfo::exists(target) && !QFile::remove(target)) {
+    return false;
+  }
+  return QFile::copy(source, target);
 }
 
 bool ChatBridge::sendFile(const QString &path) {

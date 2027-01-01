@@ -38,7 +38,12 @@ qt_add_qml_module(client-app-chat
     qml/desktop/DesktopHomePage.qml
     qml/desktop/NavIcon.qml
     qml/mobile/MobileLoginPage.qml
-    qml/mobile/MobileHomePage.qml)
+    qml/mobile/MobileHomePage.qml
+  RESOURCES
+    ico/file.png
+    ico/video.png
+    ico/audio.png
+    ico/image.png)
 
 target_include_directories(client-app-chat PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -73,7 +78,7 @@ if(WIN32)
     OUTPUT_NAME HP2PChat
     WIN32_EXECUTABLE TRUE)
   target_sources(client-app-chat PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/HP2PChat.rc")
-  target_link_libraries(client-app-chat PRIVATE dwmapi gdi32)
+  target_link_libraries(client-app-chat PRIVATE dwmapi gdi32 shell32 ole32)
 endif()
 
 if(APPLE)

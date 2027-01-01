@@ -113,6 +113,11 @@ public:
   Q_INVOKABLE void closeChat();
   Q_INVOKABLE bool sendText(const QString &body);
   Q_INVOKABLE bool sendFile(const QString &path);
+  Q_INVOKABLE bool openMedia(const QString &url);
+  Q_INVOKABLE bool openMediaFolder(const QString &url);
+  Q_INVOKABLE QString mediaFileName(const QString &url) const;
+  Q_INVOKABLE QString mediaSaveUrl(const QString &url) const;
+  Q_INVOKABLE bool saveMedia(const QString &url, const QString &dest);
   Q_INVOKABLE bool addFriend(const QString &friend_id, const QString &remark);
   Q_INVOKABLE bool setRemark(const QString &friend_id, const QString &remark);
   Q_INVOKABLE bool deleteFriend(const QString &friend_id);
