@@ -48,6 +48,8 @@ constexpr auto kSendTimeout = std::chrono::seconds(5);
 constexpr std::size_t kMaxImageBytes = 64 * 1024 * 1024;
 constexpr std::size_t kMaxMediaBytes = 1ull * 1024 * 1024 * 1024;
 constexpr std::size_t kMaxControlBytes = 64 * 1024 * 1024;
+constexpr std::size_t kWriteChunkBytes = 64 * 1024;
+constexpr std::size_t kMediaWriteBudget = 2 * 1024 * 1024;
 constexpr std::size_t kMaxRealtimeBytes = 1024 * 1024;
 constexpr std::size_t kMediaBytesPerSecond = 256 * 1024;
 
@@ -946,8 +948,16 @@ void QuicConn::OnDatagram(const std::string &ip, unsigned short port,
 }
 
 void QuicConn::Pump() {
-  std::lock_guard<std::mutex> lock(mu_);
-  Drive();
+  std::vector<SendProgress> reports;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    Drive();
+    reports.swap(pending_send_progress_);
+  }
+  for (const auto &report : reports) {
+    QuicEngine::GetInstance().DeliverMediaSendProgress(
+        report.account_id, report.kind, report.name, report.sent, report.total);
+  }
 }
 
 bool QuicConn::SendAppMessage(const std::string &payload) {
@@ -1009,10 +1019,17 @@ bool QuicConn::SendMedia(const std::string &kind, const std::string &name,
     SSL_set_blocking_mode(stream, 0);
     Stream media;
     media.ssl = stream;
-    media.outgoing = "MEDIA\n" + kind + "\n" + name + "\n" +
-                     std::to_string(bytes.size()) + "\n" + bytes;
+    const std::string header = "MEDIA\n" + kind + "\n" + name + "\n" +
+                               std::to_string(bytes.size()) + "\n";
+    media.outgoing = header + bytes;
+    media.media_kind = kind;
+    media.media_name = name;
+    media.media_total = static_cast<std::uint32_t>(bytes.size());
+    media.media_payload_at = header.size();
     media_out_.push_back(std::move(media));
   }
+  QuicEngine::GetInstance().DeliverMediaSendProgress(
+      account_id_, kind, name, 0, static_cast<std::uint32_t>(bytes.size()));
   const auto wait_seconds =
       30 + static_cast<int>(bytes.size() / kMediaBytesPerSecond);
   const auto deadline =
@@ -1020,6 +1037,8 @@ bool QuicConn::SendMedia(const std::string &kind, const std::string &name,
       std::chrono::seconds(wait_seconds > 7200 ? 7200 : wait_seconds);
   while (std::chrono::steady_clock::now() < deadline) {
     Pump();
+    std::uint32_t sent = 0;
+    bool found = false;
     {
       std::lock_guard<std::mutex> lock(mu_);
       SSL_CONN_CLOSE_INFO info{};
@@ -1028,17 +1047,29 @@ bool QuicConn::SendMedia(const std::string &kind, const std::string &name,
         LOG_ERROR("quic media closed {}", account_id_);
         return false;
       }
-      bool found = false;
       for (const auto &media : media_out_) {
-        if (media.ssl == stream) {
-          found = true;
-          break;
+        if (media.ssl != stream) {
+          continue;
         }
-      }
-      if (!found) {
-        return true;
+        found = true;
+        if (media.flushed_bytes > media.media_payload_at) {
+          const std::uint64_t payload =
+              media.flushed_bytes - media.media_payload_at;
+          sent = static_cast<std::uint32_t>(
+              payload > media.media_total ? media.media_total : payload);
+        }
+        break;
       }
     }
+    if (!found) {
+      QuicEngine::GetInstance().DeliverMediaSendProgress(
+          account_id_, kind, name, static_cast<std::uint32_t>(bytes.size()),
+          static_cast<std::uint32_t>(bytes.size()));
+      return true;
+    }
+    QuicEngine::GetInstance().DeliverMediaSendProgress(
+        account_id_, kind, name, sent,
+        static_cast<std::uint32_t>(bytes.size()));
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   LOG_ERROR("quic media timeout {} bytes={}", account_id_, bytes.size());
@@ -1120,10 +1151,12 @@ void QuicConn::Drive() {
     WriteAll(video_);
   }
   for (auto &media : media_out_) {
-    if (!media.concluded && WriteAll(media) && media.outgoing.empty()) {
+    if (!media.concluded && WriteAll(media, kMediaWriteBudget) &&
+        media.outgoing.empty()) {
       SSL_stream_conclude(media.ssl, 0);
       media.concluded = true;
     }
+    NoteSendProgress(media);
   }
   media_out_.erase(
       std::remove_if(media_out_.begin(), media_out_.end(),
@@ -1139,19 +1172,64 @@ void QuicConn::Drive() {
   }
 }
 
-bool QuicConn::WriteAll(Stream &stream) {
+void QuicConn::NoteSendProgress(Stream &media) {
+  if (media.media_total == 0 || media.media_kind.empty()) {
+    return;
+  }
+  std::uint32_t sent = 0;
+  if (media.flushed_bytes > media.media_payload_at) {
+    const std::uint64_t payload = media.flushed_bytes - media.media_payload_at;
+    sent = static_cast<std::uint32_t>(
+        payload > media.media_total ? media.media_total : payload);
+  }
+  if (sent == media.media_reported) {
+    return;
+  }
+  const std::uint32_t percent = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(sent) * 100) / media.media_total);
+  const std::uint32_t previous =
+      media.media_reported == 0xffffffffu
+          ? 0xffffffffu
+          : static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(media.media_reported) * 100) /
+                media.media_total);
+  media.media_reported = sent;
+  if (percent != previous) {
+    LOG_INFO("quic media send progress {} {} {}/{} flushed={}", account_id_,
+             media.media_name, sent, media.media_total, media.flushed_bytes);
+  }
+  pending_send_progress_.push_back(
+      SendProgress{account_id_, media.media_kind, media.media_name, sent,
+                   media.media_total});
+}
+
+bool QuicConn::WriteAll(Stream &stream, std::size_t max_bytes) {
   if (stream.ssl == nullptr) {
     return false;
   }
+  std::size_t budget = max_bytes;
   while (stream.written < stream.outgoing.size()) {
+    if (max_bytes != 0 && budget == 0) {
+      return false;
+    }
+    std::size_t want = stream.outgoing.size() - stream.written;
+    if (want > kWriteChunkBytes) {
+      want = kWriteChunkBytes;
+    }
+    if (max_bytes != 0 && want > budget) {
+      want = budget;
+    }
     std::size_t written = 0;
-    if (!SSL_write_ex(stream.ssl, stream.outgoing.data() + stream.written,
-                      stream.outgoing.size() - stream.written, &written) ||
+    if (!SSL_write_ex(stream.ssl, stream.outgoing.data() + stream.written, want,
+                      &written) ||
         written == 0) {
       return false;
     }
     stream.written += written;
     stream.flushed_bytes += written;
+    if (max_bytes != 0) {
+      budget -= written;
+    }
   }
   if (stream.written == stream.outgoing.size() && !stream.outgoing.empty()) {
     stream.outgoing.clear();
@@ -1393,6 +1471,9 @@ struct QuicEngine::Impl {
   std::function<void(const std::string &, const std::string &, const std::string &,
                      std::uint32_t, std::uint32_t)>
       media_progress_handler;
+  std::function<void(const std::string &, const std::string &, const std::string &,
+                     std::uint32_t, std::uint32_t)>
+      media_send_progress_handler;
   std::function<void(const std::string &, int, const std::uint8_t *, std::uint32_t)>
       stream_handler;
   std::function<void(std::shared_ptr<QuicConn>)> accept_handler;
@@ -1562,6 +1643,14 @@ void QuicEngine::SetMediaProgressHandler(
   impl_->media_progress_handler = std::move(handler);
 }
 
+void QuicEngine::SetMediaSendProgressHandler(
+    std::function<void(const std::string &, const std::string &,
+                       const std::string &, std::uint32_t, std::uint32_t)>
+        handler) {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  impl_->media_send_progress_handler = std::move(handler);
+}
+
 void QuicEngine::SetStreamHandler(
     std::function<void(const std::string &, int, const std::uint8_t *,
                        std::uint32_t)>
@@ -1621,6 +1710,23 @@ void QuicEngine::DeliverMediaProgress(const std::string &account_id,
   }
   if (handler) {
     handler(account_id, kind, name, received, total);
+  }
+}
+
+void QuicEngine::DeliverMediaSendProgress(const std::string &account_id,
+                                          const std::string &kind,
+                                          const std::string &name,
+                                          std::uint32_t sent,
+                                          std::uint32_t total) {
+  std::function<void(const std::string &, const std::string &,
+                     const std::string &, std::uint32_t, std::uint32_t)>
+      handler;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    handler = impl_->media_send_progress_handler;
+  }
+  if (handler) {
+    handler(account_id, kind, name, sent, total);
   }
 }
 

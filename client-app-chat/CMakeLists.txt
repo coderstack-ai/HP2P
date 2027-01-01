@@ -110,15 +110,11 @@ if(ANDROID)
   set_property(TARGET client-app-chat APPEND PROPERTY
     QT_ANDROID_EXTRA_LIBS
       "$<TARGET_FILE:client-app-chat-core>")
-  # Qt 要到目录配置结束才创建 client-app-chat_make_apk。
-  # 这里直接依赖 androiddeployqt 生成的 APK 文件，安装阶段再复制到前缀目录。
-  set(_hp2p_built_apk "${CMAKE_CURRENT_BINARY_DIR}/android-build/client-app-chat.apk")
-  add_custom_target(hp2p_apk ALL
-    DEPENDS "${_hp2p_built_apk}")
-  install(FILES "${_hp2p_built_apk}"
+  # Qt 的 client-app-chat_make_apk 已经会生成 APK，并加入默认的 all。
+  # 不要再对同一个 APK 文件建目标，否则会再跑一次 androiddeployqt，和 Qt 的打包抢同一个输出目录。
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/android-build/client-app-chat.apk"
     DESTINATION client-app-chat
     RENAME HP2PChat.apk)
-  unset(_hp2p_built_apk)
 endif()
 
 if(IOS)

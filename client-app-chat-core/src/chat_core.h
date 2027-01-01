@@ -73,6 +73,12 @@ private:
   static void MediaProgressCallback(const char *account_id, const char *kind,
                                     const char *name, std::uint32_t received,
                                     std::uint32_t total, void *user);
+  void OnMediaSendProgress(const char *account_id, const char *kind,
+                           const char *name, std::uint32_t sent,
+                           std::uint32_t total);
+  static void MediaSendProgressCallback(const char *account_id, const char *kind,
+                                        const char *name, std::uint32_t sent,
+                                        std::uint32_t total, void *user);
   void OnStream(const char *account_id, int kind, const std::uint8_t *data,
                 std::uint32_t size);
   static void StreamCallback(const char *account_id, int kind,
@@ -80,8 +86,8 @@ private:
                              void *user);
   bool HandleCallSignal(const std::string &sender, const std::string &body);
   std::string MediaBody(const std::string &kind, const std::string &name,
-                        const std::string &path, int progress,
-                        bool receiving) const;
+                        const std::string &path, int progress, bool receiving,
+                        bool sending = false) const;
   std::string MediaKey(const std::string &sender, const std::string &kind,
                        const std::string &name) const;
 
@@ -117,12 +123,20 @@ private:
                      const std::string &send_error);
   void QueueSend(std::int64_t message_id, std::vector<std::string> targets,
                  std::string payload);
+  void QueueMediaSend(std::int64_t message_id, std::string obj,
+                      std::string filename, std::string kind,
+                      std::string source_path, std::string saved_path,
+                      std::string bytes, bool is_group, ChatGroup group);
   void JoinSendThreads();
+  bool UpdateMediaMessage(std::int64_t message_id, const std::string &kind,
+                          const std::string &name, const std::string &path,
+                          int progress, bool sending);
 
   struct IncomingMedia {
     std::int64_t message_id = 0;
     std::int64_t last_update_ms = 0;
     int last_percent = -1;
+    std::string path;
   };
 
   std::mutex mu_;
@@ -136,6 +150,7 @@ private:
   std::string data_dir_override_;
   bool logged_in_ = false;
   std::unordered_map<std::string, IncomingMedia> incoming_media_;
+  std::unordered_map<std::string, IncomingMedia> outgoing_media_;
   ChatCoreCallFn call_fn_ = nullptr;
   void *call_user_ = nullptr;
   ChatCoreStreamFn stream_fn_ = nullptr;

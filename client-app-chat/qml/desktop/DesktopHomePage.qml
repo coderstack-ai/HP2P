@@ -548,7 +548,19 @@ Item {
                                                 }
                                                 Label {
                                                     width: parent.width
-                                                    text: modelData.receiving ? ("接收中 " + modelData.progress + "%") : modelData.body
+                                                    text: {
+                                                        const item = Chat.messages[index]
+                                                        if (!item) {
+                                                            return ""
+                                                        }
+                                                        if (item.receiving) {
+                                                            return "接收中 " + item.progress + "%"
+                                                        }
+                                                        if (item.sending) {
+                                                            return "发送中 " + item.progress + "%"
+                                                        }
+                                                        return item.body
+                                                    }
                                                     font.pixelSize: 12
                                                     color: "#5A5A5A"
                                                 }
@@ -557,7 +569,7 @@ Item {
                                         MouseArea {
                                             anchors.fill: parent
                                             acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            enabled: !modelData.receiving && modelData.mediaUrl.length > 0
+                                            enabled: !modelData.receiving && !modelData.sending && modelData.mediaUrl.length > 0
                                             onClicked: function(mouse) {
                                                 if (mouse.button === Qt.RightButton) {
                                                     root.showMediaMenu(modelData.mediaUrl)
@@ -746,8 +758,14 @@ Item {
                                 keys: ["text/uri-list"]
                                 onEntered: function(drag) { drag.acceptProposedAction() }
                                 onDropped: function(drop) {
-                                    root.sendDropped(drop.urls)
+                                    const urls = []
+                                    if (drop.urls) {
+                                        for (let i = 0; i < drop.urls.length; ++i) {
+                                            urls.push(drop.urls[i])
+                                        }
+                                    }
                                     drop.acceptProposedAction()
+                                    Qt.callLater(function() { root.sendDropped(urls) })
                                 }
                             }
                         }

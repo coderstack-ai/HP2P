@@ -43,6 +43,11 @@ public:
                          const std::string &name, std::uint32_t received,
                          std::uint32_t total)>
           handler);
+  void SetMediaSendProgressHandler(
+      std::function<void(const std::string &account_id, const std::string &kind,
+                         const std::string &name, std::uint32_t sent,
+                         std::uint32_t total)>
+          handler);
   // 设置实时流接收回调。kind 为 1 音频、2 视频。handler 可以为空。
   void SetStreamHandler(
       std::function<void(const std::string &account_id, int kind,

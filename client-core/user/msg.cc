@@ -145,6 +145,13 @@ void Msg::SetMediaProgressHandler(
   QuicEngine::GetInstance().SetMediaProgressHandler(std::move(handler));
 }
 
+void Msg::SetMediaSendProgressHandler(
+    std::function<void(const std::string &, const std::string &,
+                       const std::string &, std::uint32_t, std::uint32_t)>
+        handler) {
+  QuicEngine::GetInstance().SetMediaSendProgressHandler(std::move(handler));
+}
+
 void Msg::SetStreamHandler(
     std::function<void(const std::string &, int, const std::uint8_t *,
                        std::uint32_t)>

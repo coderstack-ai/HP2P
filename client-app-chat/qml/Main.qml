@@ -4,7 +4,7 @@ import QtQuick.Window
 
 ApplicationWindow {
     id: window
-    visible: true
+    visible: Chat.mobile
     width: Chat.mobile ? 390 : (Chat.loggedIn ? 1100 : 640)
     height: Chat.mobile ? 844 : (Chat.loggedIn ? 720 : 480)
     minimumWidth: Chat.mobile ? 320 : 640
@@ -12,6 +12,24 @@ ApplicationWindow {
     title: Chat.loggedIn ? "HP2PChat" : "登录"
     color: "#F5F5F7"
     flags: Chat.mobile ? Qt.Window : (Qt.Window | Qt.FramelessWindowHint)
+
+    function centerOnScreen() {
+        if (Chat.mobile) {
+            return
+        }
+        const currentScreen = window.screen
+        const screenX = currentScreen ? currentScreen.virtualX : Screen.virtualX
+        const screenY = currentScreen ? currentScreen.virtualY : Screen.virtualY
+        const screenW = currentScreen ? currentScreen.width : Screen.width
+        const screenH = currentScreen ? currentScreen.height : Screen.height
+        window.x = screenX + Math.round((screenW - window.width) / 2)
+        window.y = screenY + Math.round((screenH - window.height) / 2)
+    }
+
+    Component.onCompleted: {
+        centerOnScreen()
+        window.visible = true
+    }
 
     onClosing: function(close) {
         if (Chat.loggedIn && !Chat.mobile) {
@@ -49,8 +67,7 @@ ApplicationWindow {
             }
             window.width = Chat.loggedIn ? 1100 : 640
             window.height = Chat.loggedIn ? 720 : 480
-            window.x = Screen.virtualX + (Screen.width - window.width) / 2
-            window.y = Screen.virtualY + (Screen.height - window.height) / 2
+            window.centerOnScreen()
         }
     }
 }

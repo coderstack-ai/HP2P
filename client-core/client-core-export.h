@@ -38,6 +38,9 @@ CLIENT_CORE_API int ClientCoreSetMediaHandler(ClientCoreMediaFn fn, void *user);
 /* 设置媒体接收进度回调。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreSetMediaProgressHandler(ClientCoreMediaProgressFn fn, void *user);
 
+/* 设置媒体发送进度回调。sent 和 total 的单位是字节。成功返回 0。 */
+CLIENT_CORE_API int ClientCoreSetMediaSendProgressHandler(ClientCoreMediaProgressFn fn, void *user);
+
 /* 通过 QUIC 独立流发送图片、视频、音频或文件。多个文件可以同时传输。成功返回 0。 */
 CLIENT_CORE_API int ClientCoreSendMedia(const char *account_id, const char *kind, const char *name, const uint8_t *data, uint32_t size, char *via, int via_capacity);
 

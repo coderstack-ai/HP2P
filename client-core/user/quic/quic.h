@@ -60,6 +60,7 @@ private:
     std::string media_kind;
     std::string media_name;
     std::uint32_t media_total = 0;
+    std::uint32_t media_reported = 0xffffffffu;
     std::size_t media_payload_at = 0;
     bool concluded = false;
   };
@@ -67,9 +68,18 @@ private:
   bool StartClient(const std::string &account_id, const std::string &ip,
                    unsigned short port, const std::string &via, bool ipv6);
   bool WaitReady();
+  struct SendProgress {
+    std::string account_id;
+    std::string kind;
+    std::string name;
+    std::uint32_t sent = 0;
+    std::uint32_t total = 0;
+  };
+
   void Drive();
   void DriveStream(Stream &stream, bool control);
-  bool WriteAll(Stream &stream);
+  bool WriteAll(Stream &stream, std::size_t max_bytes = 0);
+  void NoteSendProgress(Stream &media);
   void HandleControl(const std::string &payload);
   void HandleMedia(Stream &stream);
   void HandleRealtime(Stream &stream, int kind);
@@ -92,6 +102,7 @@ private:
   Stream video_;
   std::vector<Stream> media_out_;
   std::vector<Stream> incoming_;
+  std::vector<SendProgress> pending_send_progress_;
   mutable std::mutex mu_;
 };
 
@@ -123,6 +134,11 @@ public:
                          const std::string &name, std::uint32_t received,
                          std::uint32_t total)>
           handler);
+  void SetMediaSendProgressHandler(
+      std::function<void(const std::string &account_id, const std::string &kind,
+                         const std::string &name, std::uint32_t sent,
+                         std::uint32_t total)>
+          handler);
   void SetStreamHandler(
       std::function<void(const std::string &account_id, int kind,
                          const std::uint8_t *data, std::uint32_t size)>
@@ -137,6 +153,9 @@ public:
   void DeliverMediaProgress(const std::string &account_id, const std::string &kind,
                             const std::string &name, std::uint32_t received,
                             std::uint32_t total);
+  void DeliverMediaSendProgress(const std::string &account_id,
+                                const std::string &kind, const std::string &name,
+                                std::uint32_t sent, std::uint32_t total);
   void DeliverStream(const std::string &account_id, int kind,
                      const std::uint8_t *data, std::uint32_t size);
 

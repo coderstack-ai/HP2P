@@ -163,7 +163,7 @@ void NativeStream(const char *account_id, int kind, const uint8_t *data,
 } // namespace
 
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent) {
-  refresh_timer_.setInterval(800);
+  refresh_timer_.setInterval(300);
   connect(&refresh_timer_, &QTimer::timeout, this, [this] {
     if (!logged_in_) {
       return;
@@ -248,11 +248,15 @@ void ChatBridge::setSearch(const QString &search) {
 }
 
 bool ChatBridge::init() {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-  const auto dir =
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || \
+    (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+  const auto data_dir =
       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  QDir().mkpath(dir);
-  ChatCoreSetDataDir(dir.toUtf8().constData());
+  if (data_dir.isEmpty() || !QDir().mkpath(data_dir)) {
+    setError(QStringLiteral("无法创建数据库目录"));
+    return false;
+  }
+  ChatCoreSetDataDir(data_dir.toUtf8().constData());
 #endif
   if (ChatCoreInit() != 0) {
     setError(coreError());
@@ -405,6 +409,8 @@ void ChatBridge::ensureTray() {
   auto *exit_action = tray_menu_->addAction(QStringLiteral("退出"));
   connect(open_action, &QAction::triggered, this, &ChatBridge::restoreFromTray);
   connect(exit_action, &QAction::triggered, this, &ChatBridge::quit);
+  // Linux 桌面通过 StatusNotifier 显示托盘，右键菜单必须交给 setContextMenu。
+  tray_->setContextMenu(tray_menu_);
   connect(tray_, &QSystemTrayIcon::activated, this,
           [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Context) {
@@ -728,6 +734,7 @@ void ChatBridge::refreshMessages() {
       QString media_kind;
       int progress = -1;
       bool receiving = false;
+      bool sending = false;
       bool image = false;
       bool file = false;
       if (raw_body.startsWith(QLatin1Char('{'))) {
@@ -742,6 +749,7 @@ void ChatBridge::refreshMessages() {
               media_url = QUrl::fromLocalFile(path).toString();
             }
             receiving = media.value(QStringLiteral("receiving")).toBool();
+            sending = media.value(QStringLiteral("sending")).toBool();
             if (media.contains(QStringLiteral("progress"))) {
               progress = media.value(QStringLiteral("progress")).toInt();
             }
@@ -758,7 +766,7 @@ void ChatBridge::refreshMessages() {
             } else {
               body = QStringLiteral("[文件] ") + media_name;
             }
-            if (receiving && progress >= 0) {
+            if ((receiving || sending) && progress >= 0) {
               body += QStringLiteral(" ") + QString::number(progress) +
                       QLatin1Char('%');
             }
@@ -779,14 +787,15 @@ void ChatBridge::refreshMessages() {
         last_shown = row.sent_at_ms;
       }
       item.insert(QStringLiteral("isImage"),
-                  image && !receiving && !media_url.isEmpty());
+                  image && !receiving && !sending && !media_url.isEmpty());
       item.insert(QStringLiteral("isFile"),
-                  file && !(image && !receiving && !media_url.isEmpty()));
+                  file && !(image && !receiving && !sending && !media_url.isEmpty()));
       item.insert(QStringLiteral("mediaUrl"), media_url);
       item.insert(QStringLiteral("mediaName"), media_name);
       item.insert(QStringLiteral("mediaKind"), media_kind);
       item.insert(QStringLiteral("progress"), progress);
       item.insert(QStringLiteral("receiving"), receiving);
+      item.insert(QStringLiteral("sending"), sending);
       next.push_back(item);
     }
   }

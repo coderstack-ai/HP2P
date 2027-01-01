@@ -8,6 +8,7 @@
 #include "json.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -163,9 +164,13 @@ void ChatCore::MediaProgressCallback(const char *account_id, const char *kind, c
   GetInstance().OnMediaProgress(account_id, kind, name, received, total);
 }
 
+void ChatCore::MediaSendProgressCallback(const char *account_id, const char *kind, const char *name, std::uint32_t sent, std::uint32_t total, void *) {
+  GetInstance().OnMediaSendProgress(account_id, kind, name, sent, total);
+}
+
 std::string ChatCore::MediaKey(const std::string &sender, const std::string &kind, const std::string &name) const { return sender + "\n" + kind + "\n" + name; }
 
-std::string ChatCore::MediaBody(const std::string &kind, const std::string &name, const std::string &path, int progress, bool receiving) const {
+std::string ChatCore::MediaBody(const std::string &kind, const std::string &name, const std::string &path, int progress, bool receiving, bool sending) const {
   nlohmann::json media;
   media["kind"] = kind;
   media["name"] = name;
@@ -174,6 +179,9 @@ std::string ChatCore::MediaBody(const std::string &kind, const std::string &name
     media["receiving"] = true;
   } else if (!path.empty()) {
     media["path"] = path;
+  }
+  if (sending) {
+    media["sending"] = true;
   }
   return media.dump();
 }
@@ -388,6 +396,66 @@ void ChatCore::OnMediaProgress(const char *account_id, const char *kind, const c
   found->second.last_percent = percent;
 }
 
+void ChatCore::OnMediaSendProgress(const char *account_id, const char *kind, const char *name, std::uint32_t sent, std::uint32_t total) {
+  if (account_id == nullptr || kind == nullptr || name == nullptr || total == 0) {
+    return;
+  }
+  const std::string peer = account_id;
+  const std::string media_kind = kind;
+  const std::string filename = SafeFileName(name);
+  if (!IsClientId(peer.c_str()) || filename.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+    return;
+  }
+  int percent = static_cast<int>((static_cast<std::uint64_t>(sent) * 100) / total);
+  if (percent > 100) {
+    percent = 100;
+  }
+  IncomingMedia *found = nullptr;
+  const std::string key = MediaKey(peer, media_kind, filename);
+  auto exact = outgoing_media_.find(key);
+  if (exact != outgoing_media_.end()) {
+    found = &exact->second;
+  } else {
+    const std::string suffix = std::string("\n") + media_kind + "\n" + filename;
+    for (auto &item : outgoing_media_) {
+      if (item.first.size() >= suffix.size() &&
+          item.first.compare(item.first.size() - suffix.size(), suffix.size(),
+                             suffix) == 0) {
+        found = &item.second;
+        break;
+      }
+    }
+    if (found == nullptr && outgoing_media_.size() == 1) {
+      found = &outgoing_media_.begin()->second;
+    }
+  }
+  if (found == nullptr) {
+    LOG_ERROR("send media progress ignored peer={} kind={} name={} sent={} total={}",
+              peer, media_kind, filename, sent, total);
+    return;
+  }
+  if (percent != found->last_percent) {
+    LOG_INFO("send media progress {} {} {}% sent={} total={}", peer, filename,
+             percent, sent, total);
+  }
+  if (percent == found->last_percent) {
+    return;
+  }
+  const std::int64_t now = NowMs();
+  if (percent < 100 && now - found->last_update_ms < 150) {
+    return;
+  }
+  found->last_update_ms = now;
+  found->last_percent = percent;
+  if (!UpdateMediaMessage(found->message_id, media_kind, filename, found->path, percent, true)) {
+    return;
+  }
+}
+
 void ChatCore::OnMedia(const char *account_id, const char *kind, const char *name, const std::uint8_t *data, std::uint32_t size) {
   if (account_id == nullptr || kind == nullptr || name == nullptr || (size > 0 && data == nullptr)) {
     return;
@@ -457,6 +525,19 @@ std::string ChatCore::ResolveDataDir() const {
     module_path.resize(module_path.size() * 2);
   }
   return (std::filesystem::path(module_path).parent_path() / "data").string();
+#elif defined(__linux__) && !defined(__ANDROID__)
+  const char *xdg_data_home = std::getenv("XDG_DATA_HOME");
+  std::filesystem::path base;
+  if (xdg_data_home != nullptr && xdg_data_home[0] != '\0') {
+    base = xdg_data_home;
+  } else {
+    const char *home = std::getenv("HOME");
+    if (home == nullptr || home[0] == '\0') {
+      return {};
+    }
+    base = std::filesystem::path(home) / ".local" / "share";
+  }
+  return (base / "HP2P" / "HP2PChat").string();
 #else
   std::error_code ec;
   const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
@@ -513,9 +594,12 @@ int ChatCore::Deinit() {
   ClientCoreSetStreamHandler(nullptr, nullptr);
   ClientCoreSetMediaHandler(nullptr, nullptr);
   ClientCoreSetMediaProgressHandler(nullptr, nullptr);
+  ClientCoreSetMediaSendProgressHandler(nullptr, nullptr);
   {
     std::lock_guard<std::mutex> lock(mu_);
     logged_in_ = false;
+    incoming_media_.clear();
+    outgoing_media_.clear();
     call_fn_ = nullptr;
     call_user_ = nullptr;
     stream_fn_ = nullptr;
@@ -633,6 +717,7 @@ int ChatCore::Login(const char *connect_host, const char *server_name, const cha
   }
   ClientCoreSetMediaHandler(MediaCallback, nullptr);
   ClientCoreSetMediaProgressHandler(MediaProgressCallback, nullptr);
+  ClientCoreSetMediaSendProgressHandler(MediaSendProgressCallback, nullptr);
   ClientCoreSetStreamHandler(StreamCallback, nullptr);
   if (!BaseDb::GetInstance().SaveAccount(client_id, connect_host, server_name, NowMs(), error)) {
     AccountDb::GetInstance().Close();
@@ -970,7 +1055,9 @@ int ChatCore::GetSessions(ChatConversation *items, int capacity, int *total) {
           continue;
         }
         std::string preview = MediaPreview(media["kind"].get<std::string>(), media["name"].get<std::string>());
-        if (media.contains("receiving") && media["receiving"].get<bool>() && media.contains("progress")) {
+        if (media.contains("progress") &&
+            ((media.contains("receiving") && media["receiving"].get<bool>()) ||
+             (media.contains("sending") && media["sending"].get<bool>()))) {
           preview += " " + std::to_string(media["progress"].get<int>()) + "%";
         }
         CopyField(items[i].last_message, sizeof(items[i].last_message), preview);
@@ -1039,18 +1126,52 @@ int ChatCore::SendChatFile(const char *session_id, const char *file_path) {
     LOG_ERROR("send chat message failed: file path is empty");
     return Fail("文件路径为空");
   }
-  std::string bytes;
-  std::string error;
-  if (!ReadFileBytes(file_path, bytes, error)) {
-    LOG_ERROR("send chat message failed: read file failed: {}", error);
-    return Fail(error.empty() ? "读取文件失败" : error);
+  std::error_code ec;
+  const auto file_size = std::filesystem::file_size(file_path, ec);
+  if (ec) {
+    LOG_ERROR("send chat message failed: read file failed: {}", file_path);
+    return Fail("无法读取文件");
+  }
+  if (file_size == 0) {
+    return Fail("文件为空");
   }
   const std::string filename = SafeFileName(std::filesystem::path(file_path).filename().string());
-  int result = SendStoredMedia(session_id, filename, bytes, lock);
-  if (result != 0) {
-    LOG_ERROR("send chat message failed: send stored media failed: {}", error);
+  const std::string kind = FileKind(filename);
+  const std::uint64_t max_bytes = (kind == "video" || kind == "file") ? 1ull * 1024 * 1024 * 1024 : 60ull * 1024 * 1024;
+  if (file_size > max_bytes) {
+    LOG_ERROR("send chat message failed: file too large kind={} bytes={}", kind, file_size);
+    return Fail("文件过大");
   }
-  return result;
+  std::string error;
+  std::string obj;
+  if (!ResolveSession(session_id, obj, error)) {
+    LOG_ERROR("send chat message failed: resolve session failed: {}", error);
+    return Fail(error.empty() ? "会话不存在" : error);
+  }
+  ChatGroup group{};
+  const bool is_group = IsGroupId(obj.c_str());
+  if (is_group) {
+    if (!LoadGroup(obj, &group, error)) {
+      LOG_ERROR("send chat message failed: load group failed: {}", error);
+      return Fail(error.empty() ? "群组不存在" : error);
+    }
+  } else if (!IsClientId(obj.c_str())) {
+    LOG_ERROR("send chat message failed: invalid session object");
+    return Fail("会话对象无效");
+  }
+  const std::string stored = MediaBody(kind, filename, file_path, 0, false, true);
+  if (stored.size() >= sizeof(ChatMessage::body)) {
+    LOG_ERROR("send chat message failed: stored size is too large");
+    return Fail("文件信息过长");
+  }
+  std::int64_t message_id = 0;
+  if (!AccountDb::GetInstance().AddMessage(session_id, stored, &message_id, error)) {
+    LOG_ERROR("send chat message failed: add message failed: {}", error);
+    return Fail(error.empty() ? "保存消息失败" : error);
+  }
+  QueueMediaSend(message_id, obj, filename, kind, file_path, "", "", is_group, group);
+  ClearError();
+  return 0;
 }
 
 int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data, int size) {
@@ -1077,6 +1198,7 @@ int ChatCore::SendChatBytes(const char *session_id, const std::uint8_t *data, in
 }
 
 int ChatCore::SendStoredMedia(const char *session_id, const std::string &filename, const std::string &bytes, std::unique_lock<std::mutex> &lock) {
+  (void)lock;
   if (filename.empty()) {
     LOG_ERROR("send stored media failed: filename is empty");
     return Fail("文件名无效");
@@ -1097,11 +1219,7 @@ int ChatCore::SendStoredMedia(const char *session_id, const std::string &filenam
     LOG_ERROR("send stored media failed: save file failed: {}", error);
     return Fail(error.empty() ? "保存文件失败" : error);
   }
-  nlohmann::json media;
-  media["kind"] = kind;
-  media["name"] = filename;
-  media["path"] = local_path;
-  const std::string stored = media.dump();
+  const std::string stored = MediaBody(kind, filename, local_path, 0, false, true);
   if (stored.size() >= sizeof(ChatMessage::body)) {
     LOG_ERROR("send stored media failed: stored size is too large");
     return Fail("文件信息过长");
@@ -1111,16 +1229,14 @@ int ChatCore::SendStoredMedia(const char *session_id, const std::string &filenam
     LOG_ERROR("send stored media failed: resolve session failed: {}", error);
     return Fail(error.empty() ? "会话不存在" : error);
   }
-  if (IsGroupId(obj.c_str())) {
-    ChatGroup group{};
+  ChatGroup group{};
+  const bool is_group = IsGroupId(obj.c_str());
+  if (is_group) {
     if (!LoadGroup(obj, &group, error)) {
       LOG_ERROR("send stored media failed: load group failed: {}", error);
       return Fail(error.empty() ? "群组不存在" : error);
     }
-    const std::string wire = std::string("HP2PFILE\n") + kind + "\n" + filename + "\n" + bytes;
-    return SendToGroup(session_id, group, stored, wire, lock);
-  }
-  if (!IsClientId(obj.c_str())) {
+  } else if (!IsClientId(obj.c_str())) {
     LOG_ERROR("send stored media failed: invalid session object");
     return Fail("会话对象无效");
   }
@@ -1129,15 +1245,9 @@ int ChatCore::SendStoredMedia(const char *session_id, const std::string &filenam
     LOG_ERROR("send stored media failed: add message failed: {}", error);
     return Fail(error.empty() ? "保存消息失败" : error);
   }
-  const std::string target = obj;
-  lock.unlock();
-  std::string via;
-  const bool sent = SendMediaPayload(target, kind, filename, bytes, error, &via);
-  lock.lock();
-  if (!sent) {
-    LOG_ERROR("send stored media failed: send payload failed: {}", error);
-  }
-  return FinishOutgoing(message_id, sent, via, error);
+  QueueMediaSend(message_id, obj, filename, kind, "", local_path, bytes, is_group, group);
+  ClearError();
+  return 0;
 }
 
 std::string ChatCore::FileKind(const std::string &filename) const {
@@ -1269,6 +1379,37 @@ int ChatCore::GetMessages(const char *session_id, ChatMessage *items, int capaci
   }
   if (!AccountDb::GetInstance().ListMessages(session_id, items, capacity, total, error)) {
     return Fail(error.empty() ? "读取历史消息失败" : error);
+  }
+  if (items != nullptr) {
+    const int count = *total < capacity ? *total : capacity;
+    for (int i = 0; i < count; ++i) {
+      if (items[i].body[0] != '{') {
+        continue;
+      }
+      try {
+        auto media = nlohmann::json::parse(items[i].body);
+        if (!media.contains("sending") || !media["sending"].get<bool>() ||
+            !media.contains("kind") || !media.contains("name")) {
+          continue;
+        }
+        const std::string kind = media["kind"].get<std::string>();
+        const std::string name = media["name"].get<std::string>();
+        const std::string key = MediaKey(obj, kind, name);
+        auto found = outgoing_media_.find(key);
+        if (found == outgoing_media_.end() && outgoing_media_.size() == 1) {
+          found = outgoing_media_.begin();
+        }
+        if (found == outgoing_media_.end() || found->second.last_percent < 0) {
+          continue;
+        }
+        media["progress"] = found->second.last_percent;
+        const std::string body = media.dump();
+        if (body.size() < sizeof(items[i].body)) {
+          CopyField(items[i].body, sizeof(items[i].body), body);
+        }
+      } catch (const std::exception &) {
+      }
+    }
   }
   ClearError();
   return 0;
@@ -1535,6 +1676,114 @@ int ChatCore::SendToGroup(const char *session_id, const ChatGroup &group, const 
   QueueSend(message_id, std::move(targets), payload);
   ClearError();
   return 0;
+}
+
+bool ChatCore::UpdateMediaMessage(std::int64_t message_id, const std::string &kind,
+                                  const std::string &name, const std::string &path,
+                                  int progress, bool sending) {
+  std::string error;
+  const std::string body = MediaBody(kind, name, path, progress, false, sending);
+  if (body.size() >= sizeof(ChatMessage::body)) {
+    LOG_ERROR("update media message failed: body is too large");
+    return false;
+  }
+  if (!AccountDb::GetInstance().UpdateMessageBody(message_id, body, error)) {
+    LOG_ERROR("update media message failed: {}", error);
+    return false;
+  }
+  return true;
+}
+
+void ChatCore::QueueMediaSend(std::int64_t message_id, std::string obj,
+                              std::string filename, std::string kind,
+                              std::string source_path, std::string saved_path,
+                              std::string bytes, bool is_group, ChatGroup group) {
+  std::lock_guard<std::mutex> guard(send_threads_mu_);
+  send_threads_.emplace_back([this, message_id, obj = std::move(obj),
+                              filename = std::move(filename), kind = std::move(kind),
+                              source_path = std::move(source_path),
+                              saved_path = std::move(saved_path),
+                              bytes = std::move(bytes), is_group,
+                              group]() mutable {
+    std::string error;
+    if (bytes.empty()) {
+      if (!ReadFileBytes(source_path, bytes, error)) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (logged_in_ && AccountDb::GetInstance().IsOpen()) {
+          UpdateMediaMessage(message_id, kind, filename, source_path, 0, false);
+          FinishOutgoing(message_id, false, "", error.empty() ? "读取文件失败" : error);
+        }
+        return;
+      }
+    }
+    if (saved_path.empty()) {
+      if (!SaveMediaFile(filename, bytes, saved_path, error)) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (logged_in_ && AccountDb::GetInstance().IsOpen()) {
+          UpdateMediaMessage(message_id, kind, filename, source_path, 0, false);
+          FinishOutgoing(message_id, false, "", error.empty() ? "保存文件失败" : error);
+        }
+        return;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+        return;
+      }
+      UpdateMediaMessage(message_id, kind, filename, saved_path, 0, true);
+      if (!is_group) {
+        outgoing_media_[MediaKey(obj, kind, filename)] =
+            IncomingMedia{message_id, NowMs(), 0, saved_path};
+      }
+    }
+
+    bool sent = false;
+    std::string via;
+    if (is_group) {
+      const std::string payload = [&]() {
+        std::lock_guard<std::mutex> lock(mu_);
+        return client_id_ + "\nHP2PGROUP\n" + std::string(group.group_id) + "\nHP2PFILE\n" +
+               kind + "\n" + filename + "\n" + bytes;
+      }();
+      for (const auto &member : SplitMembers(group.members)) {
+        if (!IsClientId(member.c_str())) {
+          continue;
+        }
+        std::string self_id;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          self_id = client_id_;
+        }
+        if (member == self_id) {
+          continue;
+        }
+        std::string send_error;
+        std::string send_via;
+        if (SendPayload(member, payload, send_error, &send_via)) {
+          sent = true;
+          if (via.empty()) {
+            via = send_via;
+          }
+        } else {
+          error = send_error;
+          LOG_ERROR("send payload to {} failed: {}", member, send_error);
+        }
+      }
+    } else {
+      sent = SendMediaPayload(obj, kind, filename, bytes, error, &via);
+    }
+
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!is_group) {
+      outgoing_media_.erase(MediaKey(obj, kind, filename));
+    }
+    if (!logged_in_ || !AccountDb::GetInstance().IsOpen()) {
+      return;
+    }
+    UpdateMediaMessage(message_id, kind, filename, saved_path, sent ? 100 : 0, false);
+    FinishOutgoing(message_id, sent, via, error);
+  });
 }
 
 void ChatCore::QueueSend(std::int64_t message_id, std::vector<std::string> targets,

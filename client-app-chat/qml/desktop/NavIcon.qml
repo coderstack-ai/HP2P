@@ -54,7 +54,7 @@ Item {
 
             if (root.name === "chat") {
                 ctx.beginPath()
-                ctx.roundedRect(cx - s, cy - s * 0.75, s * 2, s * 1.45, 3)
+                ctx.roundedRect(cx - s, cy - s * 0.75, s * 2, s * 1.45, 3, 3)
                 ctx.stroke()
                 ctx.beginPath()
                 ctx.moveTo(cx - s * 0.35, cy + s * 0.7)
