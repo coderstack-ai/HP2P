@@ -184,6 +184,32 @@ void WssClient::LoadVerifyCerts() {
     closedir(dir);
   }
   LOG_INFO("loaded android system CA certificates: {}", loaded);
+#else
+  int loaded = 0;
+  const char *files[] = {
+      "/etc/ssl/certs/ca-certificates.crt",
+      "/etc/pki/tls/certs/ca-bundle.crt",
+      "/etc/ssl/ca-bundle.pem",
+      "/etc/pki/tls/cacert.pem",
+      "/etc/ssl/cert.pem",
+  };
+  for (const char *file : files) {
+    boost::system::error_code ec;
+    ssl_ctx_.load_verify_file(file, ec);
+    if (!ec) {
+      ++loaded;
+      LOG_INFO("loaded linux CA file: {}", file);
+    }
+  }
+  boost::system::error_code path_ec;
+  ssl_ctx_.add_verify_path("/etc/ssl/certs", path_ec);
+  if (!path_ec) {
+    ++loaded;
+    LOG_INFO("loaded linux CA path: /etc/ssl/certs");
+  }
+  if (loaded == 0) {
+    LOG_ERROR("linux system CA certificates not found");
+  }
 #endif
 }
 
