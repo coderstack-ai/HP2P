@@ -31,7 +31,7 @@
 #include <windows.h>
 #endif
 
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
 class DesktopRoundCorners : public QObject {
 public:
   explicit DesktopRoundCorners(QQuickWindow *window)
@@ -40,6 +40,7 @@ public:
     connect(window_, &QWindow::widthChanged, this, [this] { apply(); });
     connect(window_, &QWindow::heightChanged, this, [this] { apply(); });
     connect(window_, &QWindow::screenChanged, this, [this](QScreen *) { apply(); });
+    connect(window_, &QWindow::visibleChanged, this, [this](bool) { apply(); });
   }
 
 private:
@@ -52,11 +53,13 @@ private:
     if (width <= 0 || height <= 0) {
       return;
     }
+#if defined(Q_OS_WIN)
     const HWND hwnd = reinterpret_cast<HWND>(window_->winId());
     if (hwnd != nullptr) {
       const COLORREF border = RGB(0xF5, 0xF5, 0xF7);
       DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
     }
+#endif
     constexpr int radius = 25;
     QBitmap bitmap(width, height);
     bitmap.fill(Qt::color0);
@@ -123,7 +126,7 @@ int main(int argc, char *argv[]) {
           qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
     icon_window->setIcon(app_icon);
   }
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
   DesktopRoundCorners *round_corners = nullptr;
   if (!chat.mobile()) {
     auto *window =
@@ -140,7 +143,7 @@ int main(int argc, char *argv[]) {
     chat.quit();
   });
   const int rc = app.exec();
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
   delete round_corners;
 #endif
   chat.quit();
