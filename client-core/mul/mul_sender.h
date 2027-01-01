@@ -70,7 +70,7 @@ private:
   std::size_t max_datagram_bytes_ = 2048;
   int lan_hops_ = 1;
   std::string packet_header_ = "HP2P";
-  std::int64_t announce_interval_ms_ = 30000;
+  std::int64_t announce_interval_ms_ = 5000;
   std::mutex identity_mu_;
   std::condition_variable ready_cv_;
   std::string group_;

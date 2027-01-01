@@ -486,12 +486,35 @@ Item {
                                             color: "#191919"
                                         }
                                     }
-                                    BusyIndicator {
-                                        visible: modelData.mine && modelData.status === 0
-                                        running: visible
+                                    Item {
+                                        id: sendBusy
+                                        visible: modelData.mine && Number(modelData.status) === 0
                                         width: 16
                                         height: 16
                                         anchors.verticalCenter: parent.verticalCenter
+                                        Canvas {
+                                            anchors.fill: parent
+                                            antialiasing: true
+                                            onPaint: {
+                                                const ctx = getContext("2d")
+                                                ctx.reset()
+                                                ctx.lineWidth = 2
+                                                ctx.lineCap = "round"
+                                                ctx.strokeStyle = "#8E8E93"
+                                                ctx.beginPath()
+                                                ctx.arc(width / 2, height / 2, 6, -Math.PI / 2, Math.PI, false)
+                                                ctx.stroke()
+                                            }
+                                            Component.onCompleted: requestPaint()
+                                            onVisibleChanged: requestPaint()
+                                        }
+                                        RotationAnimation on rotation {
+                                            running: sendBusy.visible
+                                            loops: Animation.Infinite
+                                            duration: 700
+                                            from: 0
+                                            to: 360
+                                        }
                                     }
                                     Rectangle {
                                         visible: modelData.mine && modelData.status === 2

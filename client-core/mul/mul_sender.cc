@@ -254,8 +254,10 @@ void MulSender::SetLanPort(unsigned short lan_port) {
 void MulSender::AnnounceLoop() {
   while (!closing_.load() && running_.load()) {
     Announce();
-    for (int i = 0; i < 300 && !closing_.load() && running_.load(); ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(announce_interval_ms_ / 300));
+    for (std::int64_t waited_ms = 0;
+         waited_ms < announce_interval_ms_ && !closing_.load() && running_.load();
+         waited_ms += 100) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
 }
