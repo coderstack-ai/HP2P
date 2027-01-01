@@ -338,3 +338,52 @@ if(WIN32)
     unset(_hp2p_qt_bin)
   endif()
 endif()
+
+if(UNIX AND NOT ANDROID AND NOT APPLE AND TARGET client-app-chat)
+  if(NOT HP2P_LINUX_DEPLOY_SCRIPT)
+    message(FATAL_ERROR "未生成 Linux Qt 部署脚本")
+  endif()
+  set(_hp2p_openssl_lib_dir "")
+  foreach(_hp2p_ossl_libdir lib64 lib)
+    if(EXISTS "${OPENSSL_ROOT_DIR}/${_hp2p_ossl_libdir}/libssl.so.4")
+      set(_hp2p_openssl_lib_dir "${OPENSSL_ROOT_DIR}/${_hp2p_ossl_libdir}")
+      break()
+    endif()
+  endforeach()
+  if(NOT _hp2p_openssl_lib_dir)
+    message(FATAL_ERROR "未找到 OpenSSL 运行库: ${OPENSSL_ROOT_DIR}")
+  endif()
+  # 子目录的 install 脚本先执行，HP2PChat 由本文件稍后装入。
+  # 因此在可执行文件装完后，再把 Qt 动态库部署到同一目录。
+  install(CODE "
+    set(_hp2p_deploy_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/client-app-chat\")
+    message(STATUS \"Deploying Qt runtime to \${_hp2p_deploy_dir}\")
+    execute_process(
+      COMMAND \"${CMAKE_COMMAND}\"
+              \"-DHP2P_DEPLOY_SCRIPT=${HP2P_LINUX_DEPLOY_SCRIPT}\"
+              \"-DHP2P_DEPLOY_DIR=\${_hp2p_deploy_dir}\"
+              \"-DHP2P_QT_QML_DIR=${HP2P_QT_QML_DIR}\"
+              \"-DHP2P_OPENSSL_LIB_DIR=${_hp2p_openssl_lib_dir}\"
+              -P \"${CMAKE_SOURCE_DIR}/client-app-chat/cmake/deploy_linux.cmake\"
+      RESULT_VARIABLE _hp2p_linux_deploy_rc
+    )
+    if(NOT _hp2p_linux_deploy_rc EQUAL 0)
+      message(FATAL_ERROR \"Linux Qt 运行库部署失败: \${_hp2p_linux_deploy_rc}\")
+    endif()
+    message(STATUS \"Packaging HP2PChat.deb from \${_hp2p_deploy_dir}\")
+    execute_process(
+      COMMAND \"${CMAKE_COMMAND}\"
+              \"-DHP2P_SOURCE_DIR=\${_hp2p_deploy_dir}\"
+              \"-DHP2P_OUTPUT_DIR=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
+              \"-DHP2P_ICON=${CMAKE_SOURCE_DIR}/client-app-chat/ico/HP2PChat.png\"
+              -P \"${CMAKE_SOURCE_DIR}/client-app-chat/cmake/package_linux.cmake\"
+      RESULT_VARIABLE _hp2p_linux_pkg_rc
+    )
+    if(NOT _hp2p_linux_pkg_rc EQUAL 0)
+      message(FATAL_ERROR \"生成 HP2PChat.deb 失败: \${_hp2p_linux_pkg_rc}\")
+    endif()
+  ")
+  unset(_hp2p_openssl_lib_dir)
+  unset(_hp2p_ossl_libdir)
+endif()
+

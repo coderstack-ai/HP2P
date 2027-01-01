@@ -60,6 +60,13 @@ target_link_libraries(client-app-chat PRIVATE
   Qt6::QuickDialogs2
   Qt6::Multimedia)
 
+if(UNIX AND NOT ANDROID AND NOT APPLE)
+  set_target_properties(client-app-chat PROPERTIES
+    OUTPUT_NAME HP2PChat
+    INSTALL_RPATH "$ORIGIN/lib"
+    INSTALL_RPATH_USE_LINK_PATH FALSE)
+endif()
+
 if(WIN32)
   enable_language(RC)
   set(HP2P_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ico/HP2PChat.ico")
@@ -118,6 +125,24 @@ if(IOS)
   set_target_properties(client-app-chat PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist")
 endif()
+
+if(UNIX AND NOT ANDROID AND NOT APPLE)
+  qt_generate_deploy_qml_app_script(
+    TARGET client-app-chat
+    OUTPUT_SCRIPT _hp2p_linux_deploy_script
+    NO_TRANSLATIONS)
+  set(HP2P_LINUX_DEPLOY_SCRIPT "${_hp2p_linux_deploy_script}" PARENT_SCOPE)
+  get_target_property(_hp2p_qmake Qt6::qmake IMPORTED_LOCATION)
+  if(_hp2p_qmake)
+    get_filename_component(_hp2p_qt_prefix "${_hp2p_qmake}" DIRECTORY)
+    get_filename_component(_hp2p_qt_prefix "${_hp2p_qt_prefix}" DIRECTORY)
+    set(HP2P_QT_QML_DIR "${_hp2p_qt_prefix}/qml" PARENT_SCOPE)
+  endif()
+  unset(_hp2p_linux_deploy_script)
+  unset(_hp2p_qmake)
+  unset(_hp2p_qt_prefix)
+endif()
+
 
 if(WIN32)
   get_target_property(_hp2p_qmake Qt6::qmake IMPORTED_LOCATION)
