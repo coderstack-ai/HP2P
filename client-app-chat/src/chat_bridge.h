@@ -113,6 +113,8 @@ public:
   Q_INVOKABLE void closeChat();
   Q_INVOKABLE bool sendText(const QString &body);
   Q_INVOKABLE bool sendFile(const QString &path);
+  Q_INVOKABLE bool clipboardHasMedia() const;
+  Q_INVOKABLE bool pasteClipboard();
   Q_INVOKABLE bool openMedia(const QString &url);
   Q_INVOKABLE bool openMediaFolder(const QString &url);
   Q_INVOKABLE QString mediaFileName(const QString &url) const;

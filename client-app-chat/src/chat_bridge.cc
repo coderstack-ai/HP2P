@@ -5,12 +5,15 @@
 
 #include <QAudioDevice>
 #include <QCameraDevice>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
+#include <QMimeData>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFont>
@@ -908,6 +911,71 @@ bool ChatBridge::sendFile(const QString &path) {
   refreshMessages();
   refreshItems();
   return true;
+}
+
+bool ChatBridge::clipboardHasMedia() const {
+  const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+  if (mime == nullptr) {
+    return false;
+  }
+  if (mime->hasImage() || !QGuiApplication::clipboard()->image().isNull()) {
+    return true;
+  }
+  if (!mime->hasUrls()) {
+    return false;
+  }
+  const auto urls = mime->urls();
+  for (const QUrl &url : urls) {
+    if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ChatBridge::pasteClipboard() {
+  if (session_id_.isEmpty()) {
+    return false;
+  }
+  const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+  if (mime == nullptr) {
+    return false;
+  }
+  QImage image = qvariant_cast<QImage>(mime->imageData());
+  if (image.isNull()) {
+    image = QGuiApplication::clipboard()->image();
+  }
+  if (!image.isNull()) {
+    const QString dir =
+        QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    QDir().mkpath(dir);
+    const QString path =
+        QDir(dir).filePath(QStringLiteral("hp2p-paste-%1.png")
+                               .arg(QDateTime::currentMSecsSinceEpoch()));
+    if (!image.save(path, "PNG")) {
+      setError(QStringLiteral("无法保存截图"));
+      return false;
+    }
+    return sendFile(path);
+  }
+  if (!mime->hasUrls()) {
+    return false;
+  }
+  bool sent = false;
+  const auto urls = mime->urls();
+  for (const QUrl &url : urls) {
+    if (!url.isLocalFile()) {
+      continue;
+    }
+    const QString local = url.toLocalFile();
+    if (!QFileInfo::exists(local)) {
+      continue;
+    }
+    if (sendFile(local)) {
+      sent = true;
+    }
+  }
+  return sent;
 }
 
 bool ChatBridge::addFriend(const QString &friend_id, const QString &remark) {

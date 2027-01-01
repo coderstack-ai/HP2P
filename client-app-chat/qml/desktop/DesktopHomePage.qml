@@ -56,6 +56,14 @@ Item {
         }
     }
 
+    function pasteInput() {
+        if (Chat.clipboardHasMedia()) {
+            Chat.pasteClipboard()
+            return
+        }
+        inputBox.paste()
+    }
+
     function indexByValue(list, key, value) {
         for (let i = 0; i < list.length; ++i) {
             if (list[i][key] === value) {
@@ -741,7 +749,16 @@ Item {
                             wrapMode: TextEdit.Wrap
                             font.pixelSize: 14
                             background: Rectangle { color: inputDrop.containsDrag ? "#EAF7EF" : "#F7F7F7" }
+                            ContextMenu.menu: null
+                            ContextMenu.onRequested: function(position) {
+                                inputMenu.popup()
+                            }
                             Keys.onPressed: function(event) {
+                                if (event.matches(StandardKey.Paste) && Chat.clipboardHasMedia()) {
+                                    event.accepted = true
+                                    root.pasteInput()
+                                    return
+                                }
                                 const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                                 if (!enter) {
                                     return
@@ -1075,6 +1092,54 @@ Item {
                 leftPadding: 10
             }
             onTriggered: root.openSaveMedia()
+        }
+    }
+
+    Menu {
+        id: inputMenu
+        width: 88
+        padding: 4
+        background: Rectangle {
+            radius: 8
+            color: "#FAFAFA"
+            border.color: "#E6E6E6"
+            border.width: 1
+        }
+        MenuItem {
+            text: "复制"
+            enabled: inputBox.selectedText.length > 0
+            implicitWidth: 80
+            implicitHeight: 30
+            background: Rectangle {
+                radius: 6
+                color: parent.highlighted ? "#E7F4EC" : "transparent"
+            }
+            contentItem: Label {
+                text: parent.text
+                font.pixelSize: 13
+                color: parent.enabled ? "#333333" : "#B0B0B0"
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 10
+            }
+            onTriggered: inputBox.copy()
+        }
+        MenuItem {
+            text: "粘贴"
+            enabled: inputBox.canPaste || Chat.clipboardHasMedia()
+            implicitWidth: 80
+            implicitHeight: 30
+            background: Rectangle {
+                radius: 6
+                color: parent.highlighted ? "#E7F4EC" : "transparent"
+            }
+            contentItem: Label {
+                text: parent.text
+                font.pixelSize: 13
+                color: parent.enabled ? "#333333" : "#B0B0B0"
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 10
+            }
+            onTriggered: root.pasteInput()
         }
     }
 }
